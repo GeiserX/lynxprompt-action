@@ -1,8 +1,13 @@
-node_modules/
-lib/
-*.js.map
-*.d.ts
-!dist/
+# The one package that the action runs is committed, as npm unpacks it
+node_modules/*
+!node_modules/lynxprompt/
+node_modules/lynxprompt/*
+!node_modules/lynxprompt/package.json
+!node_modules/lynxprompt/LICENSE
+!node_modules/lynxprompt/dist/
+node_modules/lynxprompt/dist/*
+!node_modules/lynxprompt/dist/client.js
+!node_modules/lynxprompt/dist/yaml.LICENSE
 
 # OS
 .DS_Store

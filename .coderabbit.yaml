@@ -15,7 +15,6 @@ reviews:
       - "WIP"
       - "DO NOT REVIEW"
   path_filters:
-    - "!dist/**"
     - "!**/*.min.js"
     - "!**/*.min.css"
     - "!**/node_modules/**"
