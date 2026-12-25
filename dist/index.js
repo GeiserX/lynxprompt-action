@@ -1118,7 +1118,7 @@ function isPrivateHost(hostname) {
     if (family !== 0) {
         return PRIVATE_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4');
     }
-    return /^[a-z][a-z0-9_-]*$/.test(host) || PRIVATE_NAME.test(host.replace(/\.$/, ''));
+    return /^[a-z0-9][a-z0-9_-]*$/.test(host) || PRIVATE_NAME.test(host.replace(/\.$/, ''));
 }
 /**
  * Resolve the api-url input. Empty means the official instance. A workflow
@@ -1138,8 +1138,9 @@ function resolveApiUrl(input) {
     catch {
         throw new Error(`api-url is not a valid URL: ${value}`);
     }
-    // Only an ASCII address counts as private: parsing turns other characters into plain ones
-    const isPrivate = /^[\x21-\x7e]+$/.test(value) && isPrivateHost(url.hostname);
+    // Only an ASCII host counts as private: parsing turns other characters into plain ones
+    const typedHost = value.replace(/^[a-z]+:[\\/]*/i, '').split(/[\\/?#]/)[0];
+    const isPrivate = /^[\x21-\x7e]+$/.test(typedHost) && isPrivateHost(url.hostname);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivate)) {
         throw new Error(`api-url must start with https:// (http:// works only for localhost and private network hosts): ${value}`);
     }
@@ -1501,10 +1502,7 @@ async function detectConfigFiles(workspace, patterns, { configLinks = false, ski
             skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
             continue;
         }
-        // On a file system that ignores case, the real path can differ in case only
-        const isLink = real !== relativePath &&
-            (real.toLowerCase() !== relativePath.toLowerCase() || (await fs.lstat(filePath)).isSymbolicLink());
-        if (isLink && !(configLinks && (0, mapper_1.mapFileToType)(real))) {
+        if (real !== relativePath && !(configLinks && (0, mapper_1.mapFileToType)(real))) {
             log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
             skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
             continue;

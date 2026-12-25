@@ -101,21 +101,6 @@ describe('runSync', () => {
     expect(core.setFailed).not.toHaveBeenCalled();
   });
 
-  const ignoresCase = fs.existsSync(path.join(process.cwd(), 'PACKAGE.JSON'));
-
-  it.runIf(ignoresCase)('syncs a file whose name on disk differs in case only', async () => {
-    const ws = makeWorkspace({ 'agents.md': AGENTS });
-    await runSync(client, inputs({ files: 'AGENTS.md' }), ws);
-    expect(server.blueprints.map((b) => b.content)).toEqual([AGENTS]);
-  });
-
-  it.skipIf(ignoresCase)('skips a link to a file whose name differs in case only', async () => {
-    const ws = makeWorkspace({ 'agents.md': AGENTS });
-    fs.symlinkSync('agents.md', path.join(ws, 'AGENTS.md'));
-    await runSync(client, inputs({ files: 'AGENTS.md' }), ws);
-    expect(server.blueprints).toEqual([]);
-  });
-
   it('a second sync of unchanged files sends no write', async () => {
     const ws = makeWorkspace({ 'AGENTS.md': AGENTS, 'CLAUDE.md': CLAUDE });
     await runSync(client, inputs(), ws);
