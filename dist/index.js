@@ -398,7 +398,7 @@ const repo_1 = __nccwpck_require__(3012);
  */
 async function runDiff(client, inputs, workspace) {
     const patterns = (0, detector_1.parseFilePatterns)(inputs.files);
-    const localFiles = await (0, detector_1.detectConfigFiles)(workspace, patterns);
+    const localFiles = await (0, detector_1.detectConfigFiles)(workspace, patterns, { configLinks: true });
     // Fetch the blueprints of this repository only
     const hierarchy = await (0, repo_1.findRepoHierarchy)(client, workspace, false);
     const blueprints = await (0, repo_1.listRepoBlueprints)(client, hierarchy);
@@ -576,6 +576,19 @@ function resolveInWorkspace(workspace, repositoryPath) {
     return path.join(root, rel);
 }
 /**
+ * The file a path names on disk: on a file system that ignores case, agents.md
+ * and AGENTS.md are one. A file that does not exist yet has no identity.
+ */
+function fileIdentity(fullPath) {
+    try {
+        const { dev, ino } = (0, fs_1.lstatSync)(fullPath, { bigint: true });
+        return `${dev}:${ino}`;
+    }
+    catch {
+        return '';
+    }
+}
+/**
  * Generate mode: pull blueprints from LynxPrompt and write them to the repo.
  *
  * - Fetches this repository's blueprints from LynxPrompt
@@ -595,7 +608,7 @@ async function runGenerate(client, inputs, workspace) {
     log.info(`Found ${blueprints.length} blueprint(s) to generate...`);
     let generatedCount = 0;
     const generatedFiles = [];
-    const seen = new Set();
+    const written = new Set(); // Files on disk, whatever the spelling of their path
     for (const blueprintMeta of blueprints) {
         try {
             // The file path is the one the blueprint was synced from
@@ -615,13 +628,12 @@ async function runGenerate(client, inputs, workspace) {
                 log.warning(`Skipping ${filePath}: generate writes commands, skills and agents only when the allow-commands input is true.`);
                 continue;
             }
-            if (seen.has(filePath)) {
+            if (written.has(fileIdentity(fullPath))) {
                 log.warning(`Skipping blueprint ${blueprintMeta.name}: another blueprint was already written to ${filePath}.`);
                 continue;
             }
             // Fetch full blueprint with content
             const blueprint = await client.getBlueprint(blueprintMeta.id);
-            seen.add(filePath);
             // Ensure directory exists
             const dir = path.dirname(fullPath);
             await fs.mkdir(dir, { recursive: true });
@@ -634,11 +646,13 @@ async function runGenerate(client, inputs, workspace) {
                 // File doesn't exist yet
             }
             if (existingContent === blueprint.content) {
+                written.add(fileIdentity(fullPath));
                 log.info(`Unchanged: ${filePath} (content identical)`);
                 continue;
             }
             // Write the file
             await fs.writeFile(fullPath, blueprint.content, 'utf-8');
+            written.add(fileIdentity(fullPath));
             log.info(`Generated: ${filePath}`);
             generatedCount++;
             generatedFiles.push(filePath);
@@ -746,18 +760,25 @@ const repo_1 = __nccwpck_require__(3012);
  * - Puts them in this repository's hierarchy, matched by file path
  * - Creates new blueprints or updates existing ones
  * - Skips files whose content matches the cloud version (by checksum)
+ * - Sends no content of a link, but applies the visibility the workflow sets to
+ *   a blueprint uploaded from that path before
  * - Fails the job if any file could not be synced
  */
 async function runSync(client, inputs, workspace) {
     const patterns = (0, detector_1.parseFilePatterns)(inputs.files);
-    const files = await (0, detector_1.detectConfigFiles)(workspace, patterns);
-    if (files.length === 0) {
+    const skippedLinks = [];
+    const files = await (0, detector_1.detectConfigFiles)(workspace, patterns, { skippedLinks });
+    if (files.length === 0 && !(inputs.visibility && skippedLinks.length > 0)) {
         log.warning('No AI configuration files found to sync.');
         core.setOutput('synced-count', 0);
         return;
     }
     log.info(`Processing ${files.length} file(s) for sync...`);
-    const hierarchy = (await (0, repo_1.findRepoHierarchy)(client, workspace, true));
+    const hierarchy = await (0, repo_1.findRepoHierarchy)(client, workspace, files.length > 0);
+    if (!hierarchy) {
+        core.setOutput('synced-count', 0); // Only links, and nothing uploaded before
+        return;
+    }
     log.info(`Repository hierarchy: ${hierarchy.name} (${hierarchy.id})`);
     // Fetch this repository's blueprints once for efficiency
     const existingBlueprints = await (0, repo_1.listRepoBlueprints)(client, hierarchy);
@@ -774,6 +795,21 @@ async function runSync(client, inputs, workspace) {
             failed.push(file.relativePath);
         }
     }
+    for (const name of skippedLinks) {
+        const existing = existingBlueprints.find((b) => b.repository_path === name);
+        if (!existing || !visibilityChanges(inputs, existing))
+            continue;
+        try {
+            await client.updateBlueprint(existing.id, visibilityUpdate(inputs, existing));
+            log.info(`Updated: visibility of ${name}, content kept`);
+            results.push({ file: name, blueprintName: name, action: 'updated', blueprintId: existing.id });
+        }
+        catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            log.error(`Failed to sync ${name}: ${msg}`);
+            failed.push(name);
+        }
+    }
     // Summary
     const created = results.filter((r) => r.action === 'created').length;
     const updated = results.filter((r) => r.action === 'updated').length;
@@ -785,19 +821,32 @@ async function runSync(client, inputs, workspace) {
     log.info(`  Failed: ${failed.length}`);
     core.setOutput('synced-count', created + updated);
     if (failed.length > 0) {
-        log.setFailed(`Failed to sync ${failed.length} of ${files.length} file(s): ${failed.join(', ')}`);
+        log.setFailed(`Failed to sync ${failed.length} of ${results.length + failed.length} file(s): ${failed.join(', ')}`);
     }
+}
+/**
+ * Whether the workflow sets a visibility the blueprint does not have. The list
+ * does not say which team a blueprint is shared with, so TEAM with a team-id is
+ * always sent.
+ */
+function visibilityChanges(inputs, existing) {
+    return (!!inputs.visibility &&
+        (inputs.visibility !== existing.visibility || (inputs.visibility === 'TEAM' && !!inputs.teamId)));
+}
+/** Visibility changes only when the workflow sets it, so a blueprint published or shared from the web stays that way. */
+function visibilityUpdate(inputs, existing) {
+    return {
+        expected_checksum: existing.content_checksum,
+        ...(inputs.visibility ? { visibility: inputs.visibility } : {}),
+        ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
+    };
 }
 async function syncFile(client, file, inputs, hierarchy, existingBlueprints) {
     // The blueprint of this file is the one at the same path in this repository
     const existing = existingBlueprints.find((b) => b.repository_path === file.blueprintName);
     if (existing) {
-        // A visibility the workflow sets is applied even when the content is
-        // unchanged. The list does not say which team a blueprint is shared
-        // with, so TEAM with a team-id is always sent.
-        const metaChanged = !!inputs.visibility &&
-            (inputs.visibility !== existing.visibility ||
-                (inputs.visibility === 'TEAM' && !!inputs.teamId));
+        // A visibility the workflow sets is applied even when the content is unchanged
+        const metaChanged = visibilityChanges(inputs, existing);
         const contentChanged = (0, checksum_1.contentChecksum)(file.content) !== existing.content_checksum;
         if (!contentChanged && !metaChanged) {
             log.info(`Unchanged: ${file.relativePath} (checksum match)`);
@@ -808,13 +857,9 @@ async function syncFile(client, file, inputs, hierarchy, existingBlueprints) {
                 blueprintId: existing.id,
             };
         }
-        // Visibility changes only when the workflow sets it, so a blueprint
-        // published or shared from the web stays that way
         const updated = await client.updateBlueprint(existing.id, {
             ...(contentChanged ? { content: file.content } : {}),
-            expected_checksum: existing.content_checksum,
-            ...(inputs.visibility ? { visibility: inputs.visibility } : {}),
-            ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
+            ...visibilityUpdate(inputs, existing),
         });
         log.info(`Updated: ${file.relativePath} -> blueprint ${updated.id}`);
         return {
@@ -1063,13 +1108,17 @@ for (const [address, prefix] of [
 }
 /** Names that only resolve on this computer, a local network or a tailnet. */
 const PRIVATE_NAME = /(^|\.)localhost$|\.(local|lan|internal|home\.arpa|ts\.net)$/;
+/**
+ * Whether a parsed host name is private. A name without any dot, such as a
+ * service container, counts; with a final dot ("to.") it is a public name.
+ */
 function isPrivateHost(hostname) {
-    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const family = (0, net_1.isIP)(host);
     if (family !== 0) {
         return PRIVATE_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4');
     }
-    return PRIVATE_NAME.test(host) || !host.includes('.');
+    return /^[a-z][a-z0-9_-]*$/.test(host) || PRIVATE_NAME.test(host.replace(/\.$/, ''));
 }
 /**
  * Resolve the api-url input. Empty means the official instance. A workflow
@@ -1089,7 +1138,9 @@ function resolveApiUrl(input) {
     catch {
         throw new Error(`api-url is not a valid URL: ${value}`);
     }
-    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivateHost(url.hostname))) {
+    // Only an ASCII address counts as private: parsing turns other characters into plain ones
+    const isPrivate = /^[\x21-\x7e]+$/.test(value) && isPrivateHost(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivate)) {
         throw new Error(`api-url must start with https:// (http:// works only for localhost and private network hosts): ${value}`);
     }
     if (url.pathname === '/' && (url.origin === exports.DEFAULT_API_URL || url.origin === LEGACY_API_URL)) {
@@ -1417,11 +1468,12 @@ function rootPattern(workspace, pattern) {
 }
 /**
  * Detect AI configuration files in the workspace. Links are skipped with a
- * warning, because their content comes from another file. With `configLinks`
- * (validate, which sends no content) a link to another config file of the
- * workspace counts as one, as when CLAUDE.md links to AGENTS.md.
+ * warning, because their content comes from another file; `skippedLinks` gets
+ * their blueprint names. With `configLinks` (validate and diff, which send no
+ * content) a link to another config file of the workspace counts as one, as
+ * when CLAUDE.md links to AGENTS.md.
  */
-async function detectConfigFiles(workspace, patterns, { configLinks = false } = {}) {
+async function detectConfigFiles(workspace, patterns, { configLinks = false, skippedLinks = [] } = {}) {
     const detected = [];
     // Build the glob pattern with exclusions. @actions/glob resolves relative
     // patterns against the process cwd, so root them at the workspace.
@@ -1446,10 +1498,12 @@ async function detectConfigFiles(workspace, patterns, { configLinks = false } = 
         const real = target === null ? null : path.relative(root, target);
         if (real === null || /^\.\.($|[\\/])/.test(real) || path.isAbsolute(real)) {
             log.warning(`Skipping ${relativePath}: it is not a file inside the repository.`);
+            skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
             continue;
         }
         if (real !== relativePath && !(configLinks && (0, mapper_1.mapFileToType)(real))) {
             log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
+            skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
             continue;
         }
         const content = await fs.readFile(target, 'utf-8');
@@ -1891,6 +1945,17 @@ const AGENT_FOLDERS = [
     ['.kiro/agents', '.json'], ['.kiro/agents', '.md'], ['.opencode/agents', '.md'],
     ['.qwen/agents', '.md'], ['.trae/agents', '.md'],
 ];
+/** Every tool folder above, and others that hold settings or scripts. */
+const TOOL_FOLDERS = new Set([
+    ...[
+        ...TOOL_INSTRUCTION_FILES, ...RULE_FOLDERS,
+        ...COMMAND_FOLDERS.map(([folder]) => folder), ...AGENT_FOLDERS.map(([folder]) => folder),
+    ].map((location) => location.split('/')[0]),
+    '.aider', '.amazonq', '.codeium', '.continue', '.copilot', '.githooks', '.goose', '.husky', '.idea',
+    '.idx', '.kilo', '.mcp', '.vibe', '.vscode', '.zed',
+]);
+/** Folder names tools load files from that run or start something. */
+const COMMAND_FOLDER_NAME = /^(agents?|commands?|droids?|hooks?|modes?|plugins?|prompts?|scripts?|skills?|workflows?)$/;
 /** A skill: "<tool folder>/skills/<name>/SKILL.md". */
 const SKILL_FILE = /^\.[\w-]+\/(agent\/)?skills\/[^/]+\/skill\.md$/;
 /** Folders in .clinerules, which is itself a rules folder, that hold something else. */
@@ -1902,10 +1967,17 @@ const CLINE_FOLDERS = new Set(['workflows', 'skills', 'hooks', 'agents', 'comman
 function fileKind(path) {
     const segments = path.toLowerCase().split('/');
     const names = path.split('/').map(segmentName);
+    const isInstructionFile = INSTRUCTION_FILES.has(segments[segments.length - 1]);
+    const folders = names.slice(0, -1);
+    const hidden = folders.findIndex((name) => name.startsWith('.'));
+    if (hidden < 0)
+        return isInstructionFile ? 'instructions' : null;
     // The part from the tool's own folder on ("apps/web/.cursor/rules/a.mdc")
-    const at = names.findIndex((name, i) => name.startsWith('.') && i < names.length - 1);
-    if (at < 0)
-        return INSTRUCTION_FILES.has(segments[segments.length - 1]) ? 'instructions' : null;
+    const tool = folders.findIndex((name) => TOOL_FOLDERS.has(name));
+    if (tool < 0 && isInstructionFile && !folders.slice(hidden).some((name) => COMMAND_FOLDER_NAME.test(name))) {
+        return 'instructions'; // An ordinary hidden folder (".devcontainer/AGENTS.md")
+    }
+    const at = tool < 0 ? hidden : tool;
     // One tool's folder inside another's is not a location any table lists
     if (names.slice(at + 1, -1).some((name) => name.startsWith('.')))
         return null;
