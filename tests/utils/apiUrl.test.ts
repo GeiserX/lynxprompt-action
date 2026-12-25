@@ -34,12 +34,19 @@ describe('resolveApiUrl', () => {
   it.each([
     'http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000', 'http://192.168.1.20:3000', 'http://10.0.0.5',
     'http://100.101.102.103:3000', 'http://[fd7a:115c:a1e0::1]:3000', 'http://lynxprompt:3000', 'http://lp.lan',
-    'http://lp.home.arpa', 'http://lp.tail1234.ts.net',
+    'http://lp.home.arpa', 'http://lp.tail1234.ts.net', 'http://lp.lan.', 'http://my_lynx-1:3000', 'http://3lynx:3000',
   ])('takes %s, on a private host', (url) => {
     expect(resolveApiUrl(url)).toBe(url);
   });
 
-  it.each(['http://lynxprompt.com', 'http://lp.example.org', 'http://203.0.113.7', 'http://lp.lan.example.org', 'ftp://lp.lan', 'lynxprompt.com'])(
+  it('looks only at the host for characters outside ASCII', () => {
+    expect(resolveApiUrl('http://lp.lan/gu\u00edas')).toMatch(/^http:\/\/lp\.lan\/gu/);
+  });
+
+  it.each([
+    'http://lynxprompt.com', 'http://lp.example.org', 'http://203.0.113.7', 'http://lp.lan.example.org', 'ftp://lp.lan',
+    'lynxprompt.com', 'http://to.', 'http://to.:3000', 'http://lyn\u24e7', 'http://lp\uff0elan', 'http://l\u00fcnx',
+  ])(
     'refuses %s',
     (url) => {
       expect(() => resolveApiUrl(url)).toThrow(/api-url/);

@@ -27,13 +27,17 @@ for (const [address, prefix] of [
 /** Names that only resolve on this computer, a local network or a tailnet. */
 const PRIVATE_NAME = /(^|\.)localhost$|\.(local|lan|internal|home\.arpa|ts\.net)$/;
 
+/**
+ * Whether a parsed host name is private. A name without any dot, such as a
+ * service container, counts; with a final dot ("to.") it is a public name.
+ */
 function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const family = isIP(host);
   if (family !== 0) {
     return PRIVATE_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4');
   }
-  return PRIVATE_NAME.test(host) || !host.includes('.');
+  return /^[a-z0-9][a-z0-9_-]*$/.test(host) || PRIVATE_NAME.test(host.replace(/\.$/, ''));
 }
 
 /**
@@ -52,7 +56,10 @@ export function resolveApiUrl(input: string): string {
   } catch {
     throw new Error(`api-url is not a valid URL: ${value}`);
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivateHost(url.hostname))) {
+  // Only an ASCII host counts as private: parsing turns other characters into plain ones
+  const typedHost = value.replace(/^[a-z]+:[\\/]*/i, '').split(/[\\/?#]/)[0];
+  const isPrivate = /^[\x21-\x7e]+$/.test(typedHost) && isPrivateHost(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivate)) {
     throw new Error(
       `api-url must start with https:// (http:// works only for localhost and private network hosts): ${value}`,
     );
