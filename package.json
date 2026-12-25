@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "GitHub Action that checks the files of coding agents against a LynxPrompt server, or saves them there",
+  "description": "Check the skills, instructions, agents and MCP files of a repository, and compare them with a LynxPrompt server",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "test": "node --test test/action.test.js"
