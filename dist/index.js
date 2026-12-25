@@ -525,6 +525,7 @@ const fs = __importStar(__nccwpck_require__(1943));
 const fs_1 = __nccwpck_require__(9896);
 const path = __importStar(__nccwpck_require__(6928));
 const repo_1 = __nccwpck_require__(3012);
+const repositoryPath_1 = __nccwpck_require__(5251);
 const child_process_1 = __nccwpck_require__(5317);
 const util_1 = __nccwpck_require__(9023);
 const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
@@ -534,20 +535,16 @@ function git(args, cwd) {
 }
 /**
  * The absolute path for a blueprint's repository_path, or undefined when it
- * would land outside the workspace, inside .git (in any case, for
- * case-insensitive file systems), or go through a symlink in the checkout.
+ * breaks the path rules (outside the workspace, in a .git folder or in
+ * .github/workflows) or goes through a symlink in the checkout.
  */
 function resolveInWorkspace(workspace, repositoryPath) {
+    const rel = (0, repositoryPath_1.cleanRepositoryPath)(repositoryPath);
+    if (!rel)
+        return undefined;
     const root = path.resolve(workspace);
-    const full = path.resolve(root, repositoryPath);
-    const rel = path.relative(root, full);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel))
-        return undefined;
-    const parts = rel.split(path.sep);
-    if (parts[0].toLowerCase() === '.git')
-        return undefined;
     let current = root;
-    for (const part of parts) {
+    for (const part of rel.split('/')) {
         current = path.join(current, part);
         try {
             if ((0, fs_1.lstatSync)(current).isSymbolicLink())
@@ -557,13 +554,14 @@ function resolveInWorkspace(workspace, repositoryPath) {
             break; // Does not exist yet, so neither does anything below it
         }
     }
-    return full;
+    return path.join(root, rel);
 }
 /**
  * Generate mode: pull blueprints from LynxPrompt and write them to the repo.
  *
  * - Fetches this repository's blueprints from LynxPrompt
- * - Writes each blueprint to the file path it was synced from
+ * - Writes each blueprint to the file path it was synced from, except files
+ *   that can run commands: nobody is there to confirm them
  * - Optionally auto-commits the changes
  */
 async function runGenerate(client, inputs, workspace) {
@@ -580,14 +578,20 @@ async function runGenerate(client, inputs, workspace) {
     for (const blueprintMeta of blueprints) {
         try {
             // The file path is the one the blueprint was synced from
-            const filePath = blueprintMeta.repository_path;
-            const fullPath = resolveInWorkspace(workspace, filePath);
+            const storedPath = blueprintMeta.repository_path;
+            const fullPath = resolveInWorkspace(workspace, storedPath);
             if (!fullPath) {
-                core.warning(`Skipping blueprint ${blueprintMeta.name}: path "${filePath}" is outside the repository.`);
+                core.warning(`Skipping blueprint ${blueprintMeta.name}: path ${JSON.stringify(storedPath)} is outside the repository or in a protected folder.`);
                 continue;
             }
+            const filePath = (0, repositoryPath_1.cleanRepositoryPath)(storedPath);
             // Fetch full blueprint with content
             const blueprint = await client.getBlueprint(blueprintMeta.id);
+            const reason = (0, repositoryPath_1.commandReason)(filePath, blueprint.content);
+            if (reason) {
+                core.warning(`Skipping ${filePath}: it can run commands (${reason}). Pull it with 'lynxp pull ${blueprintMeta.id}', which asks first.`);
+                continue;
+            }
             // Ensure directory exists
             const dir = path.dirname(fullPath);
             await fs.mkdir(dir, { recursive: true });
@@ -1003,17 +1007,17 @@ exports.PLATFORM_TYPE_MAP = {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.DEFAULT_API_URL = void 0;
 exports.resolveApiUrl = resolveApiUrl;
-exports.DEFAULT_API_URL = 'https://lynxprompt.geiser.cloud';
-const LEGACY_API_URLS = ['https://lynxprompt.com', 'https://lynxprompt.com/'];
+exports.DEFAULT_API_URL = 'https://lynxprompt.com';
+const LEGACY_API_URL = 'https://lynxprompt.geiser.cloud';
 /**
  * Resolve the api-url input. Empty means the official instance. A workflow
- * that pinned the old official host (https://lynxprompt.com) is moved to the
- * new one, because that host only proxies the API until it lapses. Any other
- * URL is a self-hosted instance and is kept as given.
+ * that names the previous official host is moved to the current one, because
+ * that host only redirects and a redirect to another host drops the token. Any
+ * other URL is a self-hosted instance and is kept as given.
  */
 function resolveApiUrl(input) {
     const value = input.trim();
-    if (!value || LEGACY_API_URLS.includes(value)) {
+    if (!value || value.replace(/\/+$/, '') === LEGACY_API_URL) {
         return exports.DEFAULT_API_URL;
     }
     return value;
@@ -1614,6 +1618,129 @@ async function listRepoBlueprints(client, hierarchy) {
     return all.filter((b) => b.hierarchy_id === hierarchy.id && !!b.repository_path);
 }
 //# sourceMappingURL=repo.js.map
+
+/***/ },
+
+/***/ 5251
+(__unused_webpack_module, exports) {
+
+"use strict";
+
+/**
+ * The rules for a blueprint's repository path: where in a project its file may
+ * be written, and which files can run commands. The server cleans paths with
+ * them before it stores or returns one, and the CLI applies them again to every
+ * path it reads from a server or from .lynxprompt/blueprints.yml.
+ *
+ * Copied from LynxPrompt's packages/shared/src/repository-path.ts; change both.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.cleanRepositoryPath = cleanRepositoryPath;
+exports.isProtectedPath = isProtectedPath;
+exports.commandReason = commandReason;
+// C0 and C1 controls, line separators, and the characters that reorder text
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+/**
+ * The path with "/" separators and "." and ".." segments resolved, or null when
+ * it does not name a file a blueprint may be written to: an absolute path, a
+ * drive letter, a ".." that leaves the repository, control characters, or a
+ * protected path.
+ */
+function cleanRepositoryPath(input) {
+    if (typeof input !== "string")
+        return null;
+    const path = input.trim().replace(/\\/g, "/");
+    if (CONTROL_CHARACTERS.test(path) || path.startsWith("/") || /^[a-z]:/i.test(path))
+        return null;
+    const segments = [];
+    for (const segment of path.split("/")) {
+        if (segment === "" || segment === ".")
+            continue;
+        if (segment === "..") {
+            if (segments.pop() === undefined)
+                return null;
+        }
+        else if (/^[. ]+$/.test(segment)) {
+            return null; // Windows drops trailing dots and spaces, so ".. " is ".." there
+        }
+        else {
+            segments.push(segment);
+        }
+    }
+    if (segments.length === 0)
+        return null;
+    const clean = segments.join("/");
+    return isProtectedPath(clean) ? null : clean;
+}
+/**
+ * A path segment as the file system may read it: some ignore case, invisible
+ * characters, trailing dots and spaces, or a ":stream" suffix.
+ */
+function segmentName(segment) {
+    return segment
+        .normalize("NFKC")
+        .replace(/\p{Cf}/gu, "")
+        .toUpperCase()
+        .toLowerCase()
+        .split(":")[0]
+        .replace(/[. ]+$/, "");
+}
+/** Whether a path is inside a .git folder or .github/workflows, at any depth. */
+function isProtectedPath(path) {
+    const names = path.split(/[\\/]/).map(segmentName);
+    // "git~1" is the short name Windows gives ".git"
+    return names.some((name, i) => /^(\.git|git~\d+)$/.test(name) ||
+        (/^(\.github|github~\d+)$/.test(name) && /^(workflows|workfl~\d+)$/.test(names[i + 1] ?? "")));
+}
+const INSTRUCTION_FILE = /\.(md|mdc|markdown|txt)$|^\.[\w-]*rules$|^\.goosehints$/;
+/**
+ * Why a file can run commands on the machine that uses it, or null for plain
+ * instructions. Rules, skills and commands are Markdown; any other file (an MCP
+ * config, a tool's settings, tasks or hooks file) can name programs to start.
+ */
+function commandReason(path, content) {
+    const p = path.replace(/\\/g, "/").toLowerCase();
+    const file = p.slice(p.lastIndexOf("/") + 1);
+    // A Gemini CLI command: a prompt in TOML, with shell commands in !{...}
+    if (/(^|\/)\.gemini\/commands\/.+\.toml$/.test(p)) {
+        return /!\{|!\\|\\(x|u00|u000000)(21|7b)/i.test(content) ? "it runs shell commands (!{...})" : null;
+    }
+    if (!INSTRUCTION_FILE.test(file)) {
+        return /mcp/.test(file) ? "it is an MCP config" : "it is a settings file, not plain instructions";
+    }
+    const field = commandField(content);
+    if (field)
+        return `its frontmatter sets ${field}`;
+    if (/(^|\/)(commands|skills)\//.test(p) && /(^|\s)!`[^`]|^[ \t]*```+!/m.test(content)) {
+        return "it runs shell commands (!`...`)";
+    }
+    return null;
+}
+/**
+ * The frontmatter field that starts programs or lifts the permission prompts, if
+ * any. Looks for the name in any YAML spelling instead of parsing: a field that
+ * only looks like one costs a question, a missed one runs.
+ */
+function commandField(content) {
+    const frontmatter = /^\ufeff?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(content)?.[1];
+    if (!frontmatter)
+        return null;
+    const named = /\b(hooks|mcpServers|mcp-servers|permissionMode)\b["']?\s*:/.exec(frontmatter);
+    if (named)
+        return named[1];
+    // Keys YAML lets a file write without showing the name: "\x68ooks", "? key", aliases
+    const encoded = frontmatter.split("\n").some((line) => {
+        if (/^[ \t]*(\?\s|\*[^\s:]+\s+:)/.test(line))
+            return true;
+        const quoted = line.search(/"[^"\\]*\\/);
+        if (quoted < 0 || !line.includes(":", quoted))
+            return false;
+        const before = line.slice(0, quoted);
+        return !/:\s/.test(before) || before.includes("{");
+    });
+    return encoded ? "a field with an encoded name" : null;
+}
+//# sourceMappingURL=repositoryPath.js.map
 
 /***/ },
 

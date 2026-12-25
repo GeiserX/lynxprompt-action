@@ -5,6 +5,7 @@ import * as path from 'path';
 import { LynxPromptClient } from '../api';
 import { ActionInputs } from '../types';
 import { findRepoHierarchy, listRepoBlueprints } from '../utils/repo';
+import { cleanRepositoryPath, commandReason } from '../utils/repositoryPath';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
@@ -17,21 +18,18 @@ function git(args: string[], cwd: string) {
 
 /**
  * The absolute path for a blueprint's repository_path, or undefined when it
- * would land outside the workspace, inside .git (in any case, for
- * case-insensitive file systems), or go through a symlink in the checkout.
+ * breaks the path rules (outside the workspace, in a .git folder or in
+ * .github/workflows) or goes through a symlink in the checkout.
  */
 export function resolveInWorkspace(
   workspace: string,
   repositoryPath: string,
 ): string | undefined {
+  const rel = cleanRepositoryPath(repositoryPath);
+  if (!rel) return undefined;
   const root = path.resolve(workspace);
-  const full = path.resolve(root, repositoryPath);
-  const rel = path.relative(root, full);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
-  const parts = rel.split(path.sep);
-  if (parts[0].toLowerCase() === '.git') return undefined;
   let current = root;
-  for (const part of parts) {
+  for (const part of rel.split('/')) {
     current = path.join(current, part);
     try {
       if (lstatSync(current).isSymbolicLink()) return undefined;
@@ -39,14 +37,15 @@ export function resolveInWorkspace(
       break; // Does not exist yet, so neither does anything below it
     }
   }
-  return full;
+  return path.join(root, rel);
 }
 
 /**
  * Generate mode: pull blueprints from LynxPrompt and write them to the repo.
  *
  * - Fetches this repository's blueprints from LynxPrompt
- * - Writes each blueprint to the file path it was synced from
+ * - Writes each blueprint to the file path it was synced from, except files
+ *   that can run commands: nobody is there to confirm them
  * - Optionally auto-commits the changes
  */
 export async function runGenerate(
@@ -71,17 +70,25 @@ export async function runGenerate(
   for (const blueprintMeta of blueprints) {
     try {
       // The file path is the one the blueprint was synced from
-      const filePath = blueprintMeta.repository_path!;
-      const fullPath = resolveInWorkspace(workspace, filePath);
+      const storedPath = blueprintMeta.repository_path!;
+      const fullPath = resolveInWorkspace(workspace, storedPath);
       if (!fullPath) {
         core.warning(
-          `Skipping blueprint ${blueprintMeta.name}: path "${filePath}" is outside the repository.`,
+          `Skipping blueprint ${blueprintMeta.name}: path ${JSON.stringify(storedPath)} is outside the repository or in a protected folder.`,
         );
         continue;
       }
+      const filePath = cleanRepositoryPath(storedPath)!;
 
       // Fetch full blueprint with content
       const blueprint = await client.getBlueprint(blueprintMeta.id);
+      const reason = commandReason(filePath, blueprint.content);
+      if (reason) {
+        core.warning(
+          `Skipping ${filePath}: it can run commands (${reason}). Pull it with 'lynxp pull ${blueprintMeta.id}', which asks first.`,
+        );
+        continue;
+      }
 
       // Ensure directory exists
       const dir = path.dirname(fullPath);

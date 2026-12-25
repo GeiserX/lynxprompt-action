@@ -111,6 +111,30 @@ describe('runGenerate', () => {
     expect(core.setOutput).toHaveBeenCalledWith('generated-count', 0);
   });
 
+  it.each([
+    ['.github/workflows/ci.yml', 'on: push\n'],
+    ['.github\\workflows\\ci.yml', 'on: push\n'],
+    ['sub/.git/config', '[core]\n'],
+    ['.claude/settings.json', '{"hooks":{}}\n'],
+    ['.vscode/tasks.json', '{"tasks":[]}\n'],
+    ['.mcp.json', '{"mcpServers":{}}\n'],
+    ['.husky/pre-commit', 'npm test\n'],
+    ['.claude/agents/tidy.md', '---\nname: tidy\nhooks:\n  Stop: []\n---\nTidy up.\n'],
+  ])('skips %s with a warning and still writes the rest', async (repositoryPath, content) => {
+    const ws = makeWorkspace({});
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    server.addBlueprint({ name: 'skipped', content, hierarchyId: h.id, repositoryPath });
+    server.addBlueprint({ name: 'AGENTS.md', content: AGENTS, hierarchyId: h.id, repositoryPath: 'AGENTS.md' });
+
+    await runGenerate(client, inputs({ mode: 'generate' }), ws);
+
+    expect(read(ws, repositoryPath)).toBeUndefined();
+    expect(read(ws, repositoryPath.replace(/\\/g, '/'))).toBeUndefined();
+    expect(core.warning).toHaveBeenCalledTimes(1);
+    expect(read(ws, 'AGENTS.md')).toBe(AGENTS);
+    expect(core.setOutput).toHaveBeenCalledWith('generated-count', 1);
+  });
+
   it('resolveInWorkspace keeps paths inside the workspace only', () => {
     expect(resolveInWorkspace('/w', 'a/b.md')).toBe('/w/a/b.md');
     expect(resolveInWorkspace('/w', '../x.md')).toBeUndefined();

@@ -269,7 +269,7 @@ describe('runValidate', () => {
   const baseInputs: ActionInputs = {
     mode: 'validate',
     token: 'lp_test',
-    apiUrl: 'https://lynxprompt.geiser.cloud',
+    apiUrl: 'https://lynxprompt.com',
     files: '**/{AGENTS,CLAUDE}.md',
     visibility: 'PRIVATE',
     platforms: [],

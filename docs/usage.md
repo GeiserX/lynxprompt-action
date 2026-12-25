@@ -148,6 +148,8 @@ my-monorepo/
 
 Each file is synced as a separate blueprint with its full relative path as the name (e.g., `packages/api/AGENTS.md`). The blueprints of one repository are grouped in a LynxPrompt hierarchy, the same one `lynxp push` uses for that repository whether it was cloned over SSH or https, and each one records its file path, so sync updates the right blueprint and generate writes it back to the right file.
 
+Generate writes instruction files only. It skips a blueprint, with a warning, when its path is outside the repository, in a `.git` folder or in `.github/workflows`, or when the file can run commands: an MCP config, a tool's settings file, or a skill, command or subagent that sets hooks. Pull those with `lynxp pull`, which asks before it writes them.
+
 ## Custom File Patterns
 
 Override the default glob patterns to include or limit which files are processed:

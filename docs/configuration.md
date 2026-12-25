@@ -6,7 +6,7 @@
 |-------|-------------|----------|---------|
 | `mode` | Action mode: `sync`, `validate`, `generate`, or `diff` | Yes | - |
 | `token` | LynxPrompt API token (`lp_...`) | Yes | - |
-| `api-url` | LynxPrompt API base URL | No | `https://lynxprompt.geiser.cloud` |
+| `api-url` | LynxPrompt API base URL | No | `https://lynxprompt.com` |
 | `files` | Glob pattern(s) for config files (comma or newline separated) | No | See below |
 | `visibility` | Blueprint visibility when syncing: `PRIVATE`, `TEAM`, or `PUBLIC`. When unset, new blueprints are `PRIVATE` and existing ones keep the visibility they have | No | - |
 | `team-id` | Team that `TEAM` blueprints are shared with. Needed only when you belong to more than one team | No | - |
