@@ -17,7 +17,7 @@ Supported config files include `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.git
 
 - **sync**: upload local AI config files as blueprints to LynxPrompt, e.g. on push to main.
 - **validate**: check that AI config files are present and well-formed, and require chosen platforms, on pull requests.
-- **generate**: pull blueprints from LynxPrompt and write them to the repo, optionally committing them, on a schedule.
+- **generate**: pull blueprints from LynxPrompt and write them to the repo, optionally committing them, on a schedule. It writes instruction files, and with `allow-commands` also commands, skills and agents.
 - **diff**: compare local configs with cloud blueprints and post a drift report on the PR, optionally failing the check.
 - Finds nested config files in monorepos and names each blueprint by its relative path.
 - Custom glob patterns through the `files` input.

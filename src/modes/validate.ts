@@ -1,4 +1,5 @@
 import * as core from '@actions/core';
+import * as log from '../utils/log';
 import { LynxPromptClient } from '../api';
 import {
   ActionInputs,
@@ -32,7 +33,7 @@ export async function runValidate(
   workspace: string,
 ): Promise<void> {
   const patterns = parseFilePatterns(inputs.files);
-  const files = await detectConfigFiles(workspace, patterns);
+  const files = await detectConfigFiles(workspace, patterns, { configLinks: true });
 
   const results: ValidationResult[] = [];
 
@@ -50,7 +51,7 @@ export async function runValidate(
       const expectedTypes = PLATFORM_TYPE_MAP[normalizedPlatform];
 
       if (!expectedTypes) {
-        core.warning(`Unknown platform: ${platform}. Skipping platform check.`);
+        log.warning(`Unknown platform: ${platform}. Skipping platform check.`);
         continue;
       }
 
@@ -71,12 +72,12 @@ export async function runValidate(
   const allPassed = results.every((r) => r.passed);
 
   // Log results
-  core.info('--- Validation Results ---');
+  log.info('--- Validation Results ---');
   for (const r of results) {
     const icon = r.passed ? 'PASS' : 'FAIL';
-    core.info(`  [${icon}] ${r.file}`);
-    for (const e of r.errors) core.error(`    ${e}`, { file: r.file });
-    for (const w of r.warnings) core.warning(`    ${w}`, { file: r.file });
+    log.info(`  [${icon}] ${r.file}`);
+    for (const e of r.errors) log.error(`    ${e}`, { file: r.file });
+    for (const w of r.warnings) log.warning(`    ${w}`, { file: r.file });
   }
 
   // Post PR comment
@@ -87,7 +88,7 @@ export async function runValidate(
   core.setOutput('validation-passed', allPassed);
 
   if (!allPassed) {
-    core.setFailed('AI config validation failed. See details above.');
+    log.setFailed('AI config validation failed. See details above.');
   }
 }
 

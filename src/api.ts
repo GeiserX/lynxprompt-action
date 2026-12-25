@@ -1,4 +1,4 @@
-import * as core from '@actions/core';
+import * as log from './utils/log';
 import {
   Blueprint,
   BlueprintListItem,
@@ -25,6 +25,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Content goes as base64, as the CLI sends it: a proxy can refuse a body with code in it. */
+function encodeContent<T extends { content?: string }>({ content, ...rest }: T) {
+  return content === undefined
+    ? rest
+    : { ...rest, content_base64: Buffer.from(content, 'utf-8').toString('base64') };
+}
+
 export class LynxPromptClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -41,7 +48,7 @@ export class LynxPromptClient {
     body?: unknown,
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`;
-    core.debug(`${method} ${url}`);
+    log.debug(`${method} ${url}`);
 
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
@@ -54,7 +61,18 @@ export class LynxPromptClient {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
+      // The token is for this server only
+      redirect: 'manual',
     });
+
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => {});
+      const address = location ? new URL(location, url).origin : 'another address';
+      throw new Error(
+        `${new URL(url).origin} redirects to ${address}. If the server moved, set api-url to its new address.`,
+      );
+    }
 
     if (!response.ok) {
       const text = await response.text();
@@ -100,12 +118,12 @@ export class LynxPromptClient {
    * List all blueprints of the authenticated user, every page.
    */
   async listBlueprints(): Promise<BlueprintListItem[]> {
-    core.info('Fetching blueprints from LynxPrompt...');
+    log.info('Fetching blueprints from LynxPrompt...');
     const result = await this.listAll<BlueprintListItem>(
       '/api/v1/blueprints',
       'blueprints',
     );
-    core.info(`Found ${result.length} blueprint(s)`);
+    log.info(`Found ${result.length} blueprint(s)`);
     return result;
   }
 
@@ -113,7 +131,7 @@ export class LynxPromptClient {
    * Get a single blueprint with its content.
    */
   async getBlueprint(id: string): Promise<Blueprint> {
-    core.debug(`Fetching blueprint ${id}`);
+    log.debug(`Fetching blueprint ${id}`);
     const result = await this.request<{ blueprint: Blueprint }>(
       'GET',
       `/api/v1/blueprints/${encodeURIComponent(id)}`,
@@ -125,11 +143,11 @@ export class LynxPromptClient {
    * Create a new blueprint.
    */
   async createBlueprint(data: CreateBlueprintRequest): Promise<Blueprint> {
-    core.info(`Creating blueprint: ${data.name} (${data.type})`);
+    log.info(`Creating blueprint: ${data.name} (${data.type})`);
     const result = await this.request<{ blueprint: Blueprint }>(
       'POST',
       '/api/v1/blueprints',
-      data,
+      encodeContent(data),
     );
     return result.blueprint;
   }
@@ -141,11 +159,11 @@ export class LynxPromptClient {
     id: string,
     data: UpdateBlueprintRequest,
   ): Promise<Blueprint> {
-    core.info(`Updating blueprint ${id}: ${data.name ?? '(no name change)'}`);
+    log.info(`Updating blueprint ${id}: ${data.name ?? '(no name change)'}`);
     const result = await this.request<{ blueprint: Blueprint }>(
       'PUT',
       `/api/v1/blueprints/${encodeURIComponent(id)}`,
-      data,
+      encodeContent(data),
     );
     return result.blueprint;
   }

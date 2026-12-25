@@ -13,8 +13,10 @@ describe('resolveApiUrl', () => {
   it('moves the previous official host to the current one, never back', () => {
     expect(resolveApiUrl('https://lynxprompt.geiser.cloud')).toBe('https://lynxprompt.com');
     expect(resolveApiUrl('https://lynxprompt.geiser.cloud/')).toBe('https://lynxprompt.com');
+    expect(resolveApiUrl('https://LynxPrompt.Geiser.Cloud')).toBe('https://lynxprompt.com');
+    expect(resolveApiUrl('HTTPS://lynxprompt.geiser.cloud:443/')).toBe('https://lynxprompt.com');
     expect(resolveApiUrl('https://lynxprompt.com')).toBe('https://lynxprompt.com');
-    expect(resolveApiUrl('https://lynxprompt.com/')).toBe('https://lynxprompt.com/');
+    expect(resolveApiUrl('https://lynxprompt.com/')).toBe('https://lynxprompt.com');
   });
 
   it('matches the default in action.yml', () => {
@@ -25,6 +27,22 @@ describe('resolveApiUrl', () => {
   it('keeps any other URL as given', () => {
     expect(resolveApiUrl('https://lynx.example.com')).toBe('https://lynx.example.com');
     expect(resolveApiUrl('https://lynxprompt.com/api')).toBe('https://lynxprompt.com/api');
-    expect(resolveApiUrl('http://lynxprompt.com')).toBe('http://lynxprompt.com');
+    expect(resolveApiUrl('https://lynxprompt.geiser.cloud:8443')).toBe('https://lynxprompt.geiser.cloud:8443');
   });
+
+  // The cases of the VS Code extension and the MCP server
+  it.each([
+    'http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000', 'http://192.168.1.20:3000', 'http://10.0.0.5',
+    'http://100.101.102.103:3000', 'http://[fd7a:115c:a1e0::1]:3000', 'http://lynxprompt:3000', 'http://lp.lan',
+    'http://lp.home.arpa', 'http://lp.tail1234.ts.net',
+  ])('takes %s, on a private host', (url) => {
+    expect(resolveApiUrl(url)).toBe(url);
+  });
+
+  it.each(['http://lynxprompt.com', 'http://lp.example.org', 'http://203.0.113.7', 'http://lp.lan.example.org', 'ftp://lp.lan', 'lynxprompt.com'])(
+    'refuses %s',
+    (url) => {
+      expect(() => resolveApiUrl(url)).toThrow(/api-url/);
+    },
+  );
 });

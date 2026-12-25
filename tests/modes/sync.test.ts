@@ -9,6 +9,9 @@ vi.mock('@actions/core', () => ({
   setFailed: vi.fn(),
 }));
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import * as core from '@actions/core';
 import { runSync } from '../../src/modes/sync';
 import { LynxPromptClient } from '../../src/api';
@@ -68,6 +71,36 @@ describe('runSync', () => {
     expect(core.setFailed).not.toHaveBeenCalled();
   });
 
+  it('sends content as base64, on create and on update', async () => {
+    const ws = makeWorkspace({ 'AGENTS.md': AGENTS });
+    await runSync(client, inputs(), ws);
+    fs.writeFileSync(path.join(ws, 'AGENTS.md'), CLAUDE);
+    await runSync(client, inputs(), ws);
+
+    const sent = server.writes().filter((c) => c.path.startsWith('/api/v1/blueprints')).map((c) => c.body!);
+    expect(sent.map((b) => b.content_base64)).toEqual([AGENTS, CLAUDE].map((t) => Buffer.from(t).toString('base64')));
+    for (const body of sent) expect(body).not.toHaveProperty('content');
+    expect(server.blueprints.map((b) => b.content)).toEqual([CLAUDE]);
+  });
+
+  it('skips a link with a warning and sends nothing of the file it names', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-outside-'));
+    fs.writeFileSync(path.join(outside, 'AGENTS.md'), '# From outside the repository\n');
+    const ws = makeWorkspace({ 'docs/CLAUDE.md': CLAUDE });
+    fs.symlinkSync('.git/config', path.join(ws, 'AGENTS.md'));
+    fs.symlinkSync(path.join(outside, 'AGENTS.md'), path.join(ws, 'CLAUDE.md'));
+    fs.symlinkSync('nowhere', path.join(ws, 'AIDER.md'));
+
+    await runSync(client, inputs(), ws);
+
+    expect(server.blueprints.map((b) => b.repositoryPath)).toEqual(['docs/CLAUDE.md']);
+    const warnings = vi.mocked(core.warning).mock.calls.map(([m]) => String(m));
+    for (const file of ['AGENTS.md', 'CLAUDE.md', 'AIDER.md']) {
+      expect(warnings.filter((w) => w.startsWith(`Skipping ${file}:`)), file).toHaveLength(1);
+    }
+    expect(core.setFailed).not.toHaveBeenCalled();
+  });
+
   it('a second sync of unchanged files sends no write', async () => {
     const ws = makeWorkspace({ 'AGENTS.md': AGENTS, 'CLAUDE.md': CLAUDE });
     await runSync(client, inputs(), ws);
@@ -105,7 +138,7 @@ describe('runSync', () => {
 
     const put = server.calls.find((c) => c.method === 'PUT')!;
     expect(put.body).toEqual({
-      content: '# Agents\n\nUse spaces now.\n',
+      content_base64: Buffer.from('# Agents\n\nUse spaces now.\n').toString('base64'),
       expected_checksum: contentChecksum(AGENTS),
     });
     expect(bp.visibility).toBe('PUBLIC');

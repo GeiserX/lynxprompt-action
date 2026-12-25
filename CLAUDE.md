@@ -32,10 +32,12 @@ uses: GeiserX/lynxprompt-action@my-branch
 - `src/utils/mapper.ts` — blueprint type mapping
 - `src/utils/repo.ts` — the repository's LynxPrompt hierarchy; sync, diff and generate only see its blueprints
 - `src/utils/checksum.ts` — the server's content checksum
+- `src/utils/repositoryPath.ts` — which repository paths generate writes: instructions, or commands with `allow-commands`
+- `src/utils/log.ts` — log functions that keep a message on one line; use them instead of `core.info`/`core.warning`
 - `src/utils/comment.ts` — PR comment posting
 - `src/types.ts` — shared interfaces (ActionInputs, ActionMode, Blueprint, etc.)
 - `dist/index.js` — bundled with `@vercel/ncc`, MUST be committed
-- `action.yml` — GitHub Action definition (inputs: mode, token, api-url, files, visibility, team-id, platforms, fail-on-drift, commit-changes, github-token)
+- `action.yml` — GitHub Action definition (inputs: mode, token, api-url, files, visibility, team-id, platforms, fail-on-drift, commit-changes, allow-commands, github-token)
 - `vitest.config.ts` — test configuration
 
 ## Key Rules

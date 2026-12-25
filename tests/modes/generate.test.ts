@@ -119,7 +119,15 @@ describe('runGenerate', () => {
     ['.vscode/tasks.json', '{"tasks":[]}\n'],
     ['.mcp.json', '{"mcpServers":{}}\n'],
     ['.husky/pre-commit', 'npm test\n'],
-    ['.claude/agents/tidy.md', '---\nname: tidy\nhooks:\n  Stop: []\n---\nTidy up.\n'],
+    ['.claude/agents/tidy.md', '---\nname: tidy\ndescription: Tidy\n---\nTidy up.\n'],
+    ['.claude/commands/x.md', '---\r{hooks: {}}\r---\rTidy up.\n'],
+    ['.claude/skills/x/SKILL.md', 'Now (!`git status`)\n'],
+    ['.cursor/commands./x.md', 'Tidy up.\n'],
+    ['.github/prompts/x.prompt.md', 'Tidy up.\n'],
+    ['.clinerules/workflows/x.md', 'Tidy up.\n'],
+    ['CMakeLists.txt', 'project(x)\n'],
+    ['requirements.txt', 'x==1\n'],
+    ['docs./AGENTS.md', '# Docs\n'],
   ])('skips %s with a warning and still writes the rest', async (repositoryPath, content) => {
     const ws = makeWorkspace({});
     const h = server.addHierarchy('owner/repo', rootOf(ws));
@@ -133,6 +141,63 @@ describe('runGenerate', () => {
     expect(core.warning).toHaveBeenCalledTimes(1);
     expect(read(ws, 'AGENTS.md')).toBe(AGENTS);
     expect(core.setOutput).toHaveBeenCalledWith('generated-count', 1);
+  });
+
+  it('names the file and the input when it skips a command', async () => {
+    const ws = makeWorkspace({});
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    server.addBlueprint({ name: 'x', content: 'Tidy up.\n', hierarchyId: h.id, repositoryPath: '.claude/commands/x.md' });
+
+    await runGenerate(client, inputs({ mode: 'generate' }), ws);
+
+    expect(core.warning).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(core.warning).mock.calls[0][0]).toMatch(/\.claude\/commands\/x\.md.*allow-commands/);
+  });
+
+  it('writes commands, skills and agents with allow-commands, and still no settings or hooks', async () => {
+    const ws = makeWorkspace({});
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    const add = (repositoryPath: string) =>
+      server.addBlueprint({ name: 'one more', content: 'Now: !`git status`\n', hierarchyId: h.id, repositoryPath });
+    const commands = ['.claude/commands/x.md', '.claude/skills/x/SKILL.md', '.claude/agents/x.md'];
+    const never = ['.claude/settings.json', '.mcp.json', '.cursor/hooks.json', '.husky/pre-commit', '.github/workflows/x.md', '.git/x.md'];
+    [...commands, ...never].forEach(add);
+
+    await runGenerate(client, inputs({ mode: 'generate', allowCommands: true }), ws);
+
+    for (const file of commands) expect(read(ws, file), file).toBe('Now: !`git status`\n');
+    for (const file of never) expect(read(ws, file), file).toBeUndefined();
+    expect(core.warning).toHaveBeenCalledTimes(never.length);
+  });
+
+  it('writes one blueprint per file, and a folder name with a leading space as it is', async () => {
+    const ws = makeWorkspace({});
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    const add = (repositoryPath: string, content: string) =>
+      server.addBlueprint({ name: 'one more', content, hierarchyId: h.id, repositoryPath });
+    add('docs/AGENTS.md', '# First\n');
+    add('./docs//AGENTS.md', '# Second\n');
+    add(' docs/AGENTS.md', '# Third\n');
+
+    await runGenerate(client, inputs({ mode: 'generate' }), ws);
+
+    expect(read(ws, 'docs/AGENTS.md')).toBe('# First\n');
+    expect(read(ws, ' docs/AGENTS.md')).toBe('# Third\n');
+    expect(core.warning).toHaveBeenCalledTimes(1);
+    expect(core.setOutput).toHaveBeenCalledWith('generated-count', 2);
+  });
+
+  it('keeps names and paths of the server on one log line', async () => {
+    const ws = makeWorkspace({});
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    server.addBlueprint({ name: 'a\n::add-mask::x', content: AGENTS, hierarchyId: h.id, repositoryPath: 'x/##[add-mask]x/AGENTS.md' });
+    server.addBlueprint({ name: 'a\r\n::add-mask::x', content: AGENTS, hierarchyId: h.id, repositoryPath: '../x\n::add-mask::x' });
+
+    await runGenerate(client, inputs({ mode: 'generate' }), ws);
+
+    const lines = [core.info, core.warning, core.error].flatMap((f) => vi.mocked(f).mock.calls.map(([m]) => String(m)));
+    expect(lines.length).toBeGreaterThan(3);
+    for (const line of lines) expect(line).not.toMatch(/[\r\n]|##\[|^\s*::/);
   });
 
   it('resolveInWorkspace keeps paths inside the workspace only', () => {
@@ -190,7 +255,7 @@ describe('runGenerate', () => {
       const { ws, remote } = gitRepo();
       const h = server.addHierarchy('owner/repo', rootOf(ws));
       const marker = path.join(ws, 'pwned');
-      const evil = `.cursor/rules/x$(touch ${marker})".mdc`;
+      const evil = `.cursor/rules/x$(touch\${IFS}${marker})".mdc`;
       server.addBlueprint({ name: 'evil', type: 'CURSOR_RULES', content: '# Evil rule here\n', hierarchyId: h.id, repositoryPath: evil });
 
       await runGenerate(client, inputs({ mode: 'generate', commitChanges: true }), ws);

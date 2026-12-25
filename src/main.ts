@@ -1,4 +1,5 @@
 import * as core from '@actions/core';
+import * as log from './utils/log';
 import { LynxPromptClient } from './api';
 import { ActionInputs, ActionMode, BlueprintVisibility } from './types';
 import { runSync } from './modes/sync';
@@ -22,7 +23,7 @@ function getInputs(): ActionInputs {
 
   const token = core.getInput('token', { required: true });
   if (!token.startsWith('lp_')) {
-    core.warning(
+    log.warning(
       'Token does not start with "lp_". Ensure you are using a valid LynxPrompt API token.',
     );
   }
@@ -57,6 +58,7 @@ function getInputs(): ActionInputs {
 
   const failOnDrift = core.getBooleanInput('fail-on-drift');
   const commitChanges = core.getBooleanInput('commit-changes');
+  const allowCommands = core.getBooleanInput('allow-commands');
 
   return {
     mode,
@@ -69,6 +71,7 @@ function getInputs(): ActionInputs {
     platforms,
     failOnDrift,
     commitChanges,
+    allowCommands,
   };
 }
 
@@ -83,8 +86,8 @@ async function run(): Promise<void> {
     core.setSecret(inputs.token);
     if (inputs.githubToken) core.setSecret(inputs.githubToken);
 
-    core.info(`LynxPrompt Action - Mode: ${inputs.mode}`);
-    core.info(`API URL: ${inputs.apiUrl}`);
+    log.info(`LynxPrompt Action - Mode: ${inputs.mode}`);
+    log.info(`API URL: ${inputs.apiUrl}`);
 
     const client = new LynxPromptClient(inputs.apiUrl, inputs.token);
 
@@ -96,11 +99,11 @@ async function run(): Promise<void> {
           'Failed to authenticate with LynxPrompt API. Check your token.',
         );
       }
-      core.info('Authenticated with LynxPrompt API successfully.');
+      log.info('Authenticated with LynxPrompt API successfully.');
     }
 
     const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
-    core.debug(`Workspace: ${workspace}`);
+    log.debug(`Workspace: ${workspace}`);
 
     switch (inputs.mode) {
       case 'sync':
@@ -119,12 +122,12 @@ async function run(): Promise<void> {
         throw new Error(`Unknown mode: ${inputs.mode}`);
     }
 
-    core.info('LynxPrompt Action completed successfully.');
+    log.info('LynxPrompt Action completed successfully.');
   } catch (error) {
     if (error instanceof Error) {
-      core.setFailed(error.message);
+      log.setFailed(error.message);
     } else {
-      core.setFailed(String(error));
+      log.setFailed(String(error));
     }
   }
 }

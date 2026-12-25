@@ -1,4 +1,5 @@
 import * as core from '@actions/core';
+import * as log from '../utils/log';
 import { LynxPromptClient } from '../api';
 import {
   ActionInputs,
@@ -29,15 +30,15 @@ export async function runSync(
   const files = await detectConfigFiles(workspace, patterns);
 
   if (files.length === 0) {
-    core.warning('No AI configuration files found to sync.');
+    log.warning('No AI configuration files found to sync.');
     core.setOutput('synced-count', 0);
     return;
   }
 
-  core.info(`Processing ${files.length} file(s) for sync...`);
+  log.info(`Processing ${files.length} file(s) for sync...`);
 
   const hierarchy = (await findRepoHierarchy(client, workspace, true))!;
-  core.info(`Repository hierarchy: ${hierarchy.name} (${hierarchy.id})`);
+  log.info(`Repository hierarchy: ${hierarchy.name} (${hierarchy.id})`);
 
   // Fetch this repository's blueprints once for efficiency
   const existingBlueprints = await listRepoBlueprints(client, hierarchy);
@@ -56,7 +57,7 @@ export async function runSync(
       results.push(result);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      core.error(`Failed to sync ${file.relativePath}: ${msg}`);
+      log.error(`Failed to sync ${file.relativePath}: ${msg}`);
       failed.push(file.relativePath);
     }
   }
@@ -66,16 +67,16 @@ export async function runSync(
   const updated = results.filter((r) => r.action === 'updated').length;
   const unchanged = results.filter((r) => r.action === 'unchanged').length;
 
-  core.info('--- Sync Summary ---');
-  core.info(`  Created: ${created}`);
-  core.info(`  Updated: ${updated}`);
-  core.info(`  Unchanged: ${unchanged}`);
-  core.info(`  Failed: ${failed.length}`);
+  log.info('--- Sync Summary ---');
+  log.info(`  Created: ${created}`);
+  log.info(`  Updated: ${updated}`);
+  log.info(`  Unchanged: ${unchanged}`);
+  log.info(`  Failed: ${failed.length}`);
 
   core.setOutput('synced-count', created + updated);
 
   if (failed.length > 0) {
-    core.setFailed(
+    log.setFailed(
       `Failed to sync ${failed.length} of ${files.length} file(s): ${failed.join(', ')}`,
     );
   }
@@ -105,7 +106,7 @@ async function syncFile(
       contentChecksum(file.content) !== existing.content_checksum;
 
     if (!contentChanged && !metaChanged) {
-      core.info(`Unchanged: ${file.relativePath} (checksum match)`);
+      log.info(`Unchanged: ${file.relativePath} (checksum match)`);
       return {
         file: file.relativePath,
         blueprintName: file.blueprintName,
@@ -123,7 +124,7 @@ async function syncFile(
       ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
     });
 
-    core.info(`Updated: ${file.relativePath} -> blueprint ${updated.id}`);
+    log.info(`Updated: ${file.relativePath} -> blueprint ${updated.id}`);
     return {
       file: file.relativePath,
       blueprintName: file.blueprintName,
@@ -144,7 +145,7 @@ async function syncFile(
     ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
   });
 
-  core.info(`Created: ${file.relativePath} -> blueprint ${created.id}`);
+  log.info(`Created: ${file.relativePath} -> blueprint ${created.id}`);
   return {
     file: file.relativePath,
     blueprintName: file.blueprintName,

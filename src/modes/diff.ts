@@ -1,4 +1,5 @@
 import * as core from '@actions/core';
+import * as log from '../utils/log';
 import { LynxPromptClient } from '../api';
 import { ActionInputs, DiffResult } from '../types';
 import { detectConfigFiles, parseFilePatterns } from '../utils/detector';
@@ -111,7 +112,7 @@ export async function runDiff(
   ).length;
   const hasDrift = driftCount > 0;
 
-  core.info('--- Diff Summary ---');
+  log.info('--- Diff Summary ---');
   for (const r of results) {
     const icon =
       r.status === 'match'
@@ -121,7 +122,7 @@ export async function runDiff(
           : r.status === 'local-only'
             ? 'LOCAL'
             : 'CLOUD';
-    core.info(`  [${icon}] ${r.file} (${r.blueprintName})`);
+    log.info(`  [${icon}] ${r.file} (${r.blueprintName})`);
   }
 
   // Post PR comment
@@ -133,7 +134,7 @@ export async function runDiff(
 
   // Optionally fail
   if (inputs.failOnDrift && hasDrift) {
-    core.setFailed(
+    log.setFailed(
       `Config drift detected: ${driftCount} file(s) differ from cloud blueprints.`,
     );
   }

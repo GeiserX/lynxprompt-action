@@ -32,6 +32,18 @@ describe('LynxPromptClient', () => {
     );
   });
 
+  it.each([
+    ['https://other.example/api/v1/blueprints', 'https://other.example'],
+    ['/login', BASE],
+  ])('does not follow a redirect to %s, and names the address', async (location, address) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 308, headers: { location } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(client.listBlueprints()).rejects.toThrow(`${BASE} redirects to ${address}. If the server moved, set api-url`);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].redirect).toBe('manual');
+  });
+
   describe('listBlueprints', () => {
     it('unwraps the { blueprints, total, has_more } list response', async () => {
       server.addBlueprint({ name: 'AGENTS.md', content: '# Agents rules here' });
