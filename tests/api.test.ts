@@ -113,6 +113,15 @@ describe('LynxPromptClient', () => {
     expect(result).toMatchObject({ id: bp.id, content: '# New agents rules' });
   });
 
+  it('updateBlueprint can empty the content, and leaves it alone when it is not given', async () => {
+    const bp = server.addBlueprint({ name: 'AGENTS.md', content: '# Agents rules here' });
+
+    await client.updateBlueprint(bp.id, { visibility: 'TEAM' });
+    expect(bp.content).toBe('# Agents rules here');
+    await client.updateBlueprint(bp.id, { content: '' });
+    expect(bp.content).toBe('');
+  });
+
   it('ensureHierarchy returns the same hierarchy for the same repository root', async () => {
     const a = await client.ensureHierarchy('owner/repo', 'abc123');
     const b = await client.ensureHierarchy('owner/repo', 'abc123');

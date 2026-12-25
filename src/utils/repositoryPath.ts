@@ -108,6 +108,19 @@ const AGENT_FOLDERS: [string, string][] = [
   ['.qwen/agents', '.md'], ['.trae/agents', '.md'],
 ];
 
+/** Every tool folder above, and others that hold settings or scripts. */
+const TOOL_FOLDERS = new Set([
+  ...[
+    ...TOOL_INSTRUCTION_FILES, ...RULE_FOLDERS,
+    ...COMMAND_FOLDERS.map(([folder]) => folder), ...AGENT_FOLDERS.map(([folder]) => folder),
+  ].map((location) => location.split('/')[0]),
+  '.aider', '.amazonq', '.codeium', '.continue', '.copilot', '.githooks', '.goose', '.husky', '.idea',
+  '.idx', '.kilo', '.mcp', '.vibe', '.vscode', '.zed',
+]);
+
+/** Folder names tools load files from that run or start something. */
+const COMMAND_FOLDER_NAME = /^(agents?|commands?|droids?|hooks?|modes?|plugins?|prompts?|scripts?|skills?|workflows?)$/;
+
 /** A skill: "<tool folder>/skills/<name>/SKILL.md". */
 const SKILL_FILE = /^\.[\w-]+\/(agent\/)?skills\/[^/]+\/skill\.md$/;
 
@@ -121,9 +134,16 @@ const CLINE_FOLDERS = new Set(['workflows', 'skills', 'hooks', 'agents', 'comman
 export function fileKind(path: string): 'instructions' | 'command' | null {
   const segments = path.toLowerCase().split('/');
   const names = path.split('/').map(segmentName);
+  const isInstructionFile = INSTRUCTION_FILES.has(segments[segments.length - 1]);
+  const folders = names.slice(0, -1);
+  const hidden = folders.findIndex((name) => name.startsWith('.'));
+  if (hidden < 0) return isInstructionFile ? 'instructions' : null;
   // The part from the tool's own folder on ("apps/web/.cursor/rules/a.mdc")
-  const at = names.findIndex((name, i) => name.startsWith('.') && i < names.length - 1);
-  if (at < 0) return INSTRUCTION_FILES.has(segments[segments.length - 1]) ? 'instructions' : null;
+  const tool = folders.findIndex((name) => TOOL_FOLDERS.has(name));
+  if (tool < 0 && isInstructionFile && !folders.slice(hidden).some((name) => COMMAND_FOLDER_NAME.test(name))) {
+    return 'instructions'; // An ordinary hidden folder (".devcontainer/AGENTS.md")
+  }
+  const at = tool < 0 ? hidden : tool;
   // One tool's folder inside another's is not a location any table lists
   if (names.slice(at + 1, -1).some((name) => name.startsWith('.'))) return null;
   const inTool = segments.slice(at).join('/');

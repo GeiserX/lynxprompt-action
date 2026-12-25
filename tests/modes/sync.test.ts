@@ -159,6 +159,33 @@ describe('runSync', () => {
     });
   });
 
+  it('applies an explicit visibility to a blueprint whose file is now a link, without sending content', async () => {
+    const ws = makeWorkspace({ 'notes.md': 'Mine\n' });
+    fs.symlinkSync('notes.md', path.join(ws, 'AGENTS.md'));
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    const bp = server.addBlueprint({ name: 'AGENTS.md', content: AGENTS, visibility: 'PUBLIC', hierarchyId: h.id, repositoryPath: 'AGENTS.md' });
+
+    await runSync(client, inputs(), ws);
+    expect(server.writes()).toEqual([]);
+
+    await runSync(client, inputs({ visibility: 'PRIVATE' }), ws);
+    expect(server.writes().map((c) => c.body)).toEqual([
+      { expected_checksum: contentChecksum(AGENTS), visibility: 'PRIVATE' },
+    ]);
+    expect([bp.visibility, bp.content]).toEqual(['PRIVATE', AGENTS]);
+    expect(core.setOutput).toHaveBeenLastCalledWith('synced-count', 1);
+  });
+
+  it('creates nothing for a repository that holds only links', async () => {
+    const ws = makeWorkspace({ 'notes.md': 'Mine\n' });
+    fs.symlinkSync('notes.md', path.join(ws, 'AGENTS.md'));
+
+    await runSync(client, inputs({ visibility: 'PRIVATE' }), ws);
+
+    expect(server.writes()).toEqual([]);
+    expect(core.setOutput).toHaveBeenLastCalledWith('synced-count', 0);
+  });
+
   it('applies an explicit visibility to an unchanged file without resending content', async () => {
     const ws = makeWorkspace({ 'AGENTS.md': AGENTS });
     const h = server.addHierarchy('owner/repo', rootOf(ws));

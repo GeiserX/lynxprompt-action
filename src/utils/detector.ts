@@ -81,14 +81,15 @@ function rootPattern(workspace: string, pattern: string): string {
 
 /**
  * Detect AI configuration files in the workspace. Links are skipped with a
- * warning, because their content comes from another file. With `configLinks`
- * (validate, which sends no content) a link to another config file of the
- * workspace counts as one, as when CLAUDE.md links to AGENTS.md.
+ * warning, because their content comes from another file; `skippedLinks` gets
+ * their blueprint names. With `configLinks` (validate and diff, which send no
+ * content) a link to another config file of the workspace counts as one, as
+ * when CLAUDE.md links to AGENTS.md.
  */
 export async function detectConfigFiles(
   workspace: string,
   patterns: string[],
-  { configLinks = false }: { configLinks?: boolean } = {},
+  { configLinks = false, skippedLinks = [] }: { configLinks?: boolean; skippedLinks?: string[] } = {},
 ): Promise<DetectedFile[]> {
   const detected: DetectedFile[] = [];
 
@@ -123,10 +124,12 @@ export async function detectConfigFiles(
     const real = target === null ? null : path.relative(root, target);
     if (real === null || /^\.\.($|[\\/])/.test(real) || path.isAbsolute(real)) {
       log.warning(`Skipping ${relativePath}: it is not a file inside the repository.`);
+      skippedLinks.push(buildBlueprintName(relativePath, workspace));
       continue;
     }
     if (real !== relativePath && !(configLinks && mapFileToType(real))) {
       log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
+      skippedLinks.push(buildBlueprintName(relativePath, workspace));
       continue;
     }
 

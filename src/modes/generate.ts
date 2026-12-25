@@ -42,6 +42,19 @@ export function resolveInWorkspace(
 }
 
 /**
+ * The file a path names on disk: on a file system that ignores case, agents.md
+ * and AGENTS.md are one. A file that does not exist yet has no identity.
+ */
+function fileIdentity(fullPath: string): string {
+  try {
+    const { dev, ino } = lstatSync(fullPath, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Generate mode: pull blueprints from LynxPrompt and write them to the repo.
  *
  * - Fetches this repository's blueprints from LynxPrompt
@@ -68,7 +81,7 @@ export async function runGenerate(
 
   let generatedCount = 0;
   const generatedFiles: string[] = [];
-  const seen = new Set<string>();
+  const written = new Set<string>(); // Files on disk, whatever the spelling of their path
 
   for (const blueprintMeta of blueprints) {
     try {
@@ -95,7 +108,7 @@ export async function runGenerate(
         );
         continue;
       }
-      if (seen.has(filePath)) {
+      if (written.has(fileIdentity(fullPath))) {
         log.warning(
           `Skipping blueprint ${blueprintMeta.name}: another blueprint was already written to ${filePath}.`,
         );
@@ -104,7 +117,6 @@ export async function runGenerate(
 
       // Fetch full blueprint with content
       const blueprint = await client.getBlueprint(blueprintMeta.id);
-      seen.add(filePath);
 
       // Ensure directory exists
       const dir = path.dirname(fullPath);
@@ -119,12 +131,14 @@ export async function runGenerate(
       }
 
       if (existingContent === blueprint.content) {
+        written.add(fileIdentity(fullPath));
         log.info(`Unchanged: ${filePath} (content identical)`);
         continue;
       }
 
       // Write the file
       await fs.writeFile(fullPath, blueprint.content, 'utf-8');
+      written.add(fileIdentity(fullPath));
       log.info(`Generated: ${filePath}`);
       generatedCount++;
       generatedFiles.push(filePath);

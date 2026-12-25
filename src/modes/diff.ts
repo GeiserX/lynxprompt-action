@@ -24,7 +24,7 @@ export async function runDiff(
   workspace: string,
 ): Promise<void> {
   const patterns = parseFilePatterns(inputs.files);
-  const localFiles = await detectConfigFiles(workspace, patterns);
+  const localFiles = await detectConfigFiles(workspace, patterns, { configLinks: true });
 
   // Fetch the blueprints of this repository only
   const hierarchy = await findRepoHierarchy(client, workspace, false);

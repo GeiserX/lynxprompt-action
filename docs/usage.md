@@ -53,7 +53,7 @@ jobs:
           token: ${{ secrets.LYNXPROMPT_TOKEN }}
 ```
 
-New blueprints are created `PRIVATE`. Set `visibility` only if you want sync to apply it to every blueprint, including ones you published or shared from the web app. A file that fails to sync fails the job. A link in the checkout is skipped with a warning: sync sends only files of the repository itself.
+New blueprints are created `PRIVATE`. Set `visibility` only if you want sync to apply it to every blueprint, including ones you published or shared from the web app. A file that fails to sync fails the job. A link in the checkout is skipped with a warning: sync sends only files of the repository itself. When the workflow sets `visibility`, it still applies to a blueprint that was uploaded from that path before.
 
 ## Validate Configs on Pull Request
 

@@ -43,12 +43,13 @@ describe('fileKind', () => {
     '.github/copilot-instructions.md', 'apps/web/.github/copilot-instructions.md', '.claude/CLAUDE.md',
     '.cursor/rules/a.mdc', 'apps/web/.cursor/rules/hooks/a.mdc', '.clinerules', '.clinerules/a.md',
     '.github/instructions/ts.instructions.md', '.openhands/microagents/repo.md',
+    '.devcontainer/AGENTS.md', 'apps/web/.config/tool/CLAUDE.md',
   ])('takes %s as instructions', (file) => expect(fileKind(file)).toBe('instructions'));
 
   it.each([
     '.claude/commands/x.md', '.claude/commands/git/AGENTS.md', '.claude/skills/x/SKILL.md', 'apps/web/.claude/agents/x.md',
     '.github/prompts/x.prompt.md', '.github/agents/x.agent.md', '.gemini/commands/x.toml', '.codex/agents/x.toml',
-    '.clinerules/workflows/x.md', '.devin/workflows/x.md', '.factory/droids/x.md',
+    '.clinerules/workflows/x.md', '.devin/workflows/x.md', '.factory/droids/x.md', '.config/.claude/commands/x.md',
   ])('takes %s as a command', (file) => expect(fileKind(file)).toBe('command'));
 
   it.each([
@@ -56,5 +57,7 @@ describe('fileKind', () => {
     '.husky/AGENTS.md', '.claude/AGENTS.md', '.claude/hooks/x.md', '.clinerules/hooks/x.md', '.cursor/hooks.json',
     '.claude/skills/x/run.sh', '.claude/skills/x/notes.md', '.cursor/rules/run.sh', '.cursor/rules/.claude/commands/x.md',
     '.opencode/plugins/x.ts', 'CMakeLists.txt', 'requirements.txt', 'notes.txt', 'README.md', 'package.json',
+    '.newtool/commands/AGENTS.md', '.newtool/x/Hooks/AGENTS.md', '.devcontainer/README.md', '.devcontainer/setup.sh',
+    '.claude/.config/AGENTS.md', '.vscode/AGENTS.md',
   ])('takes %s as neither', (file) => expect(fileKind(file)).toBeNull());
 });

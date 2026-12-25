@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
 
 vi.mock('@actions/core', () => ({
   info: vi.fn(),
@@ -60,6 +62,18 @@ describe('runDiff', () => {
     expect(lastResults().map((r) => r.status)).toEqual(['match']);
     expect(core.setOutput).toHaveBeenCalledWith('drift-detected', false);
     expect(core.setFailed).not.toHaveBeenCalled();
+  });
+
+  it('compares a link to another config file by the content it shows', async () => {
+    const ws = makeWorkspace({ 'AGENTS.md': AGENTS });
+    fs.symlinkSync('AGENTS.md', path.join(ws, 'CLAUDE.md'));
+    synced(ws, { 'AGENTS.md': AGENTS, 'CLAUDE.md': '# Older\n' });
+
+    await runDiff(client, inputs({ mode: 'diff', failOnDrift: true }), ws);
+
+    expect(lastResults().map((r) => [r.file, r.status]).sort()).toEqual([['AGENTS.md', 'match'], ['CLAUDE.md', 'drift']]);
+    expect(core.setOutput).toHaveBeenCalledWith('drift-detected', true);
+    expect(core.setFailed).toHaveBeenCalled();
   });
 
   it('reports drift with line counts and fails when fail-on-drift is set', async () => {

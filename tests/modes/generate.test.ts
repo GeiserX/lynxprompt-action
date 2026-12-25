@@ -187,6 +187,21 @@ describe('runGenerate', () => {
     expect(core.setOutput).toHaveBeenCalledWith('generated-count', 2);
   });
 
+  it('writes one blueprint per file on disk when two paths differ only in case', async () => {
+    const ws = makeWorkspace({});
+    const ignoresCase = fs.existsSync(path.join(ws, '.GIT'));
+    const h = server.addHierarchy('owner/repo', rootOf(ws));
+    for (const [repositoryPath, content] of [['AGENTS.md', '# First\n'], ['agents.md', '# Second\n']]) {
+      server.addBlueprint({ name: repositoryPath, content, hierarchyId: h.id, repositoryPath });
+    }
+
+    await runGenerate(client, inputs({ mode: 'generate' }), ws);
+
+    expect(read(ws, 'AGENTS.md')).toBe('# First\n');
+    expect(core.warning).toHaveBeenCalledTimes(ignoresCase ? 1 : 0);
+    expect(core.setOutput).toHaveBeenCalledWith('generated-count', ignoresCase ? 1 : 2);
+  });
+
   it('keeps names and paths of the server on one log line', async () => {
     const ws = makeWorkspace({});
     const h = server.addHierarchy('owner/repo', rootOf(ws));

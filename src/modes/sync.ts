@@ -19,6 +19,8 @@ import { findRepoHierarchy, listRepoBlueprints } from '../utils/repo';
  * - Puts them in this repository's hierarchy, matched by file path
  * - Creates new blueprints or updates existing ones
  * - Skips files whose content matches the cloud version (by checksum)
+ * - Sends no content of a link, but applies the visibility the workflow sets to
+ *   a blueprint uploaded from that path before
  * - Fails the job if any file could not be synced
  */
 export async function runSync(
@@ -27,9 +29,10 @@ export async function runSync(
   workspace: string,
 ): Promise<void> {
   const patterns = parseFilePatterns(inputs.files);
-  const files = await detectConfigFiles(workspace, patterns);
+  const skippedLinks: string[] = [];
+  const files = await detectConfigFiles(workspace, patterns, { skippedLinks });
 
-  if (files.length === 0) {
+  if (files.length === 0 && !(inputs.visibility && skippedLinks.length > 0)) {
     log.warning('No AI configuration files found to sync.');
     core.setOutput('synced-count', 0);
     return;
@@ -37,7 +40,11 @@ export async function runSync(
 
   log.info(`Processing ${files.length} file(s) for sync...`);
 
-  const hierarchy = (await findRepoHierarchy(client, workspace, true))!;
+  const hierarchy = await findRepoHierarchy(client, workspace, files.length > 0);
+  if (!hierarchy) {
+    core.setOutput('synced-count', 0); // Only links, and nothing uploaded before
+    return;
+  }
   log.info(`Repository hierarchy: ${hierarchy.name} (${hierarchy.id})`);
 
   // Fetch this repository's blueprints once for efficiency
@@ -62,6 +69,20 @@ export async function runSync(
     }
   }
 
+  for (const name of skippedLinks) {
+    const existing = existingBlueprints.find((b) => b.repository_path === name);
+    if (!existing || !visibilityChanges(inputs, existing)) continue;
+    try {
+      await client.updateBlueprint(existing.id, visibilityUpdate(inputs, existing));
+      log.info(`Updated: visibility of ${name}, content kept`);
+      results.push({ file: name, blueprintName: name, action: 'updated', blueprintId: existing.id });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      log.error(`Failed to sync ${name}: ${msg}`);
+      failed.push(name);
+    }
+  }
+
   // Summary
   const created = results.filter((r) => r.action === 'created').length;
   const updated = results.filter((r) => r.action === 'updated').length;
@@ -77,9 +98,30 @@ export async function runSync(
 
   if (failed.length > 0) {
     log.setFailed(
-      `Failed to sync ${failed.length} of ${files.length} file(s): ${failed.join(', ')}`,
+      `Failed to sync ${failed.length} of ${results.length + failed.length} file(s): ${failed.join(', ')}`,
     );
   }
+}
+
+/**
+ * Whether the workflow sets a visibility the blueprint does not have. The list
+ * does not say which team a blueprint is shared with, so TEAM with a team-id is
+ * always sent.
+ */
+function visibilityChanges(inputs: ActionInputs, existing: BlueprintListItem): boolean {
+  return (
+    !!inputs.visibility &&
+    (inputs.visibility !== existing.visibility || (inputs.visibility === 'TEAM' && !!inputs.teamId))
+  );
+}
+
+/** Visibility changes only when the workflow sets it, so a blueprint published or shared from the web stays that way. */
+function visibilityUpdate(inputs: ActionInputs, existing: BlueprintListItem) {
+  return {
+    expected_checksum: existing.content_checksum,
+    ...(inputs.visibility ? { visibility: inputs.visibility } : {}),
+    ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
+  };
 }
 
 async function syncFile(
@@ -95,13 +137,8 @@ async function syncFile(
   );
 
   if (existing) {
-    // A visibility the workflow sets is applied even when the content is
-    // unchanged. The list does not say which team a blueprint is shared
-    // with, so TEAM with a team-id is always sent.
-    const metaChanged =
-      !!inputs.visibility &&
-      (inputs.visibility !== existing.visibility ||
-        (inputs.visibility === 'TEAM' && !!inputs.teamId));
+    // A visibility the workflow sets is applied even when the content is unchanged
+    const metaChanged = visibilityChanges(inputs, existing);
     const contentChanged =
       contentChecksum(file.content) !== existing.content_checksum;
 
@@ -115,13 +152,9 @@ async function syncFile(
       };
     }
 
-    // Visibility changes only when the workflow sets it, so a blueprint
-    // published or shared from the web stays that way
     const updated = await client.updateBlueprint(existing.id, {
       ...(contentChanged ? { content: file.content } : {}),
-      expected_checksum: existing.content_checksum,
-      ...(inputs.visibility ? { visibility: inputs.visibility } : {}),
-      ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
+      ...visibilityUpdate(inputs, existing),
     });
 
     log.info(`Updated: ${file.relativePath} -> blueprint ${updated.id}`);
