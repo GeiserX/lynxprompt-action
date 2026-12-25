@@ -9,7 +9,7 @@
 
 # LynxPrompt Action
 
-A GitHub Action to sync, validate, generate, and diff AI IDE configuration files with [LynxPrompt](https://lynxprompt.geiser.cloud) -- a self-hostable platform for managing the configs of [many AI coding tools](https://github.com/GeiserX/LynxPrompt/blob/main/docs/features.md).
+A GitHub Action to sync, validate, generate, and diff AI IDE configuration files with [LynxPrompt](https://lynxprompt.com) -- a self-hostable platform for managing the configs of [many AI coding tools](https://github.com/GeiserX/LynxPrompt/blob/main/docs/features.md).
 
 Supported config files include `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.github/copilot-instructions.md`, `.windsurfrules`, `AIDER.md`, and more.
 
@@ -17,11 +17,11 @@ Supported config files include `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.git
 
 - **sync**: upload local AI config files as blueprints to LynxPrompt, e.g. on push to main.
 - **validate**: check that AI config files are present and well-formed, and require chosen platforms, on pull requests.
-- **generate**: pull blueprints from LynxPrompt and write them to the repo, optionally committing them, on a schedule.
+- **generate**: pull blueprints from LynxPrompt and write them to the repo, optionally committing them, on a schedule. It writes instruction files, and with `allow-commands` also commands, skills and agents.
 - **diff**: compare local configs with cloud blueprints and post a drift report on the PR, optionally failing the check.
 - Finds nested config files in monorepos and names each blueprint by its relative path.
 - Custom glob patterns through the `files` input.
-- Works with lynxprompt.geiser.cloud or a self-hosted instance through `api-url`.
+- Works with lynxprompt.com or a self-hosted instance through `api-url`.
 
 ## Quick start
 

@@ -6,7 +6,7 @@
 |-------|-------------|----------|---------|
 | `mode` | Action mode: `sync`, `validate`, `generate`, or `diff` | Yes | - |
 | `token` | LynxPrompt API token (`lp_...`) | Yes | - |
-| `api-url` | LynxPrompt API base URL | No | `https://lynxprompt.geiser.cloud` |
+| `api-url` | LynxPrompt API base URL. It needs `https://`; `http://` works only for localhost and private network hosts | No | `https://lynxprompt.com` |
 | `files` | Glob pattern(s) for config files (comma or newline separated) | No | See below |
 | `visibility` | Blueprint visibility when syncing: `PRIVATE`, `TEAM`, or `PUBLIC`. When unset, new blueprints are `PRIVATE` and existing ones keep the visibility they have | No | - |
 | `team-id` | Team that `TEAM` blueprints are shared with. Needed only when you belong to more than one team | No | - |
@@ -14,6 +14,7 @@
 | `platforms` | Required platforms for validate mode (comma-separated) | No | - |
 | `fail-on-drift` | Fail the check if drift is detected (diff mode) | No | `false` |
 | `commit-changes` | Auto-commit generated files (generate mode) | No | `false` |
+| `allow-commands` | Also write commands, skills and agents (generate mode). See [what generate writes](usage.md#what-generate-writes) | No | `false` |
 
 **Default file patterns:**
 ```

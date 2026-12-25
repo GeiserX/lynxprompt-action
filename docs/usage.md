@@ -53,7 +53,7 @@ jobs:
           token: ${{ secrets.LYNXPROMPT_TOKEN }}
 ```
 
-New blueprints are created `PRIVATE`. Set `visibility` only if you want sync to apply it to every blueprint, including ones you published or shared from the web app. A file that fails to sync fails the job.
+New blueprints are created `PRIVATE`. Set `visibility` only if you want sync to apply it to every blueprint, including ones you published or shared from the web app. A file that fails to sync fails the job. A link in the checkout is skipped with a warning: sync sends only files of the repository itself. When the workflow sets `visibility`, it still applies to a blueprint that was uploaded from that path before.
 
 ## Validate Configs on Pull Request
 
@@ -148,6 +148,16 @@ my-monorepo/
 
 Each file is synced as a separate blueprint with its full relative path as the name (e.g., `packages/api/AGENTS.md`). The blueprints of one repository are grouped in a LynxPrompt hierarchy, the same one `lynxp push` uses for that repository whether it was cloned over SSH or https, and each one records its file path, so sync updates the right blueprint and generate writes it back to the right file.
 
+### What generate writes
+
+Generate goes by the path of each blueprint, in any folder of a monorepo:
+
+- **Instructions, always:** `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and the other tools' instruction files, `.github/copilot-instructions.md`, rules folders such as `.cursor/rules/`, `.claude/rules/` and `.github/instructions/`, `llms.txt` and `llms-full.txt`.
+- **Commands, skills and agents, only with `allow-commands: 'true'`:** `.claude/commands/`, `.claude/skills/<name>/SKILL.md`, `.claude/agents/`, `.github/prompts/` and the same folders of other tools. These files can run commands on the computer that uses them.
+- **Anything else, never:** tool settings, MCP configs, hooks files, scripts, `.git` and `.github/workflows`. Use `lynxp pull` for the files it supports; it asks before it writes one that can run commands.
+
+A blueprint that is not written gets a warning that says why. So does a second blueprint for the same file, a path that goes through a link, and a path with a file or folder name that ends in a dot or a space.
+
 ## Custom File Patterns
 
 Override the default glob patterns to include or limit which files are processed:
@@ -177,7 +187,7 @@ PR comments use the workflow's own token through the `github-token` input, so `p
 
 ## Self-hosted LynxPrompt
 
-If you self-host LynxPrompt, point the action to your instance:
+If you self-host LynxPrompt, point the action to your instance. Use its final address: the action does not follow redirects, and names the new address when it meets one. `http://` works only for localhost and private network hosts.
 
 ```yaml
 - uses: GeiserX/lynxprompt-action@v1

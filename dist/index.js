@@ -41,7 +41,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.LynxPromptClient = exports.ApiError = void 0;
-const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 /** The v1 API caps `limit` at 100. */
 const PAGE_SIZE = 100;
 /** An HTTP error answer from the API, with its status. */
@@ -53,6 +53,12 @@ class ApiError extends Error {
     }
 }
 exports.ApiError = ApiError;
+/** Content goes as base64, as the CLI sends it: a proxy can refuse a body with code in it. */
+function encodeContent({ content, ...rest }) {
+    return content === undefined
+        ? rest
+        : { ...rest, content_base64: Buffer.from(content, 'utf-8').toString('base64') };
+}
 class LynxPromptClient {
     baseUrl;
     token;
@@ -63,7 +69,7 @@ class LynxPromptClient {
     }
     async request(method, path, body) {
         const url = `${this.baseUrl}${path}`;
-        core.debug(`${method} ${url}`);
+        log.debug(`${method} ${url}`);
         const headers = {
             Authorization: `Bearer ${this.token}`,
             'Content-Type': 'application/json',
@@ -74,7 +80,15 @@ class LynxPromptClient {
             method,
             headers,
             body: body ? JSON.stringify(body) : undefined,
+            // The token is for this server only
+            redirect: 'manual',
         });
+        if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+            const location = response.headers.get('location');
+            await response.body?.cancel().catch(() => { });
+            const address = location ? new URL(location, url).origin : 'another address';
+            throw new Error(`${new URL(url).origin} redirects to ${address}. If the server moved, set api-url to its new address.`);
+        }
         if (!response.ok) {
             const text = await response.text();
             throw new ApiError(response.status, `LynxPrompt API error: ${response.status} ${response.statusText} - ${text}`);
@@ -106,16 +120,16 @@ class LynxPromptClient {
      * List all blueprints of the authenticated user, every page.
      */
     async listBlueprints() {
-        core.info('Fetching blueprints from LynxPrompt...');
+        log.info('Fetching blueprints from LynxPrompt...');
         const result = await this.listAll('/api/v1/blueprints', 'blueprints');
-        core.info(`Found ${result.length} blueprint(s)`);
+        log.info(`Found ${result.length} blueprint(s)`);
         return result;
     }
     /**
      * Get a single blueprint with its content.
      */
     async getBlueprint(id) {
-        core.debug(`Fetching blueprint ${id}`);
+        log.debug(`Fetching blueprint ${id}`);
         const result = await this.request('GET', `/api/v1/blueprints/${encodeURIComponent(id)}`);
         return result.blueprint;
     }
@@ -123,16 +137,16 @@ class LynxPromptClient {
      * Create a new blueprint.
      */
     async createBlueprint(data) {
-        core.info(`Creating blueprint: ${data.name} (${data.type})`);
-        const result = await this.request('POST', '/api/v1/blueprints', data);
+        log.info(`Creating blueprint: ${data.name} (${data.type})`);
+        const result = await this.request('POST', '/api/v1/blueprints', encodeContent(data));
         return result.blueprint;
     }
     /**
      * Update an existing blueprint.
      */
     async updateBlueprint(id, data) {
-        core.info(`Updating blueprint ${id}: ${data.name ?? '(no name change)'}`);
-        const result = await this.request('PUT', `/api/v1/blueprints/${encodeURIComponent(id)}`, data);
+        log.info(`Updating blueprint ${id}: ${data.name ?? '(no name change)'}`);
+        const result = await this.request('PUT', `/api/v1/blueprints/${encodeURIComponent(id)}`, encodeContent(data));
         return result.blueprint;
     }
     /**
@@ -212,6 +226,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 const api_1 = __nccwpck_require__(8200);
 const sync_1 = __nccwpck_require__(8392);
 const validate_1 = __nccwpck_require__(8905);
@@ -230,7 +245,7 @@ function getInputs() {
     }
     const token = core.getInput('token', { required: true });
     if (!token.startsWith('lp_')) {
-        core.warning('Token does not start with "lp_". Ensure you are using a valid LynxPrompt API token.');
+        log.warning('Token does not start with "lp_". Ensure you are using a valid LynxPrompt API token.');
     }
     const apiUrl = (0, apiUrl_1.resolveApiUrl)(core.getInput('api-url'));
     const files = core.getInput('files') || detector_1.DEFAULT_PATTERNS.join(',');
@@ -254,6 +269,7 @@ function getInputs() {
     const githubToken = core.getInput('github-token') || process.env.GITHUB_TOKEN || undefined;
     const failOnDrift = core.getBooleanInput('fail-on-drift');
     const commitChanges = core.getBooleanInput('commit-changes');
+    const allowCommands = core.getBooleanInput('allow-commands');
     return {
         mode,
         token,
@@ -265,6 +281,7 @@ function getInputs() {
         platforms,
         failOnDrift,
         commitChanges,
+        allowCommands,
     };
 }
 /**
@@ -277,8 +294,8 @@ async function run() {
         core.setSecret(inputs.token);
         if (inputs.githubToken)
             core.setSecret(inputs.githubToken);
-        core.info(`LynxPrompt Action - Mode: ${inputs.mode}`);
-        core.info(`API URL: ${inputs.apiUrl}`);
+        log.info(`LynxPrompt Action - Mode: ${inputs.mode}`);
+        log.info(`API URL: ${inputs.apiUrl}`);
         const client = new api_1.LynxPromptClient(inputs.apiUrl, inputs.token);
         // Validate token before proceeding (skip for validate mode which may not need API)
         if (inputs.mode !== 'validate') {
@@ -286,10 +303,10 @@ async function run() {
             if (!isValid) {
                 throw new Error('Failed to authenticate with LynxPrompt API. Check your token.');
             }
-            core.info('Authenticated with LynxPrompt API successfully.');
+            log.info('Authenticated with LynxPrompt API successfully.');
         }
         const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
-        core.debug(`Workspace: ${workspace}`);
+        log.debug(`Workspace: ${workspace}`);
         switch (inputs.mode) {
             case 'sync':
                 await (0, sync_1.runSync)(client, inputs, workspace);
@@ -306,14 +323,14 @@ async function run() {
             default:
                 throw new Error(`Unknown mode: ${inputs.mode}`);
         }
-        core.info('LynxPrompt Action completed successfully.');
+        log.info('LynxPrompt Action completed successfully.');
     }
     catch (error) {
         if (error instanceof Error) {
-            core.setFailed(error.message);
+            log.setFailed(error.message);
         }
         else {
-            core.setFailed(String(error));
+            log.setFailed(String(error));
         }
     }
 }
@@ -363,6 +380,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.runDiff = runDiff;
 const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 const detector_1 = __nccwpck_require__(7110);
 const comment_1 = __nccwpck_require__(6303);
 const checksum_1 = __nccwpck_require__(1579);
@@ -380,7 +398,7 @@ const repo_1 = __nccwpck_require__(3012);
  */
 async function runDiff(client, inputs, workspace) {
     const patterns = (0, detector_1.parseFilePatterns)(inputs.files);
-    const localFiles = await (0, detector_1.detectConfigFiles)(workspace, patterns);
+    const localFiles = await (0, detector_1.detectConfigFiles)(workspace, patterns, { configLinks: true });
     // Fetch the blueprints of this repository only
     const hierarchy = await (0, repo_1.findRepoHierarchy)(client, workspace, false);
     const blueprints = await (0, repo_1.listRepoBlueprints)(client, hierarchy);
@@ -454,7 +472,7 @@ async function runDiff(client, inputs, workspace) {
     // Log results
     const driftCount = results.filter((r) => r.status === 'drift' || r.status === 'local-only').length;
     const hasDrift = driftCount > 0;
-    core.info('--- Diff Summary ---');
+    log.info('--- Diff Summary ---');
     for (const r of results) {
         const icon = r.status === 'match'
             ? 'OK'
@@ -463,7 +481,7 @@ async function runDiff(client, inputs, workspace) {
                 : r.status === 'local-only'
                     ? 'LOCAL'
                     : 'CLOUD';
-        core.info(`  [${icon}] ${r.file} (${r.blueprintName})`);
+        log.info(`  [${icon}] ${r.file} (${r.blueprintName})`);
     }
     // Post PR comment
     const commentBody = (0, comment_1.formatDiffComment)(results);
@@ -472,7 +490,7 @@ async function runDiff(client, inputs, workspace) {
     core.setOutput('drift-detected', hasDrift);
     // Optionally fail
     if (inputs.failOnDrift && hasDrift) {
-        core.setFailed(`Config drift detected: ${driftCount} file(s) differ from cloud blueprints.`);
+        log.setFailed(`Config drift detected: ${driftCount} file(s) differ from cloud blueprints.`);
     }
 }
 //# sourceMappingURL=diff.js.map
@@ -521,10 +539,12 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.resolveInWorkspace = resolveInWorkspace;
 exports.runGenerate = runGenerate;
 const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 const fs = __importStar(__nccwpck_require__(1943));
 const fs_1 = __nccwpck_require__(9896);
 const path = __importStar(__nccwpck_require__(6928));
 const repo_1 = __nccwpck_require__(3012);
+const repositoryPath_1 = __nccwpck_require__(5251);
 const child_process_1 = __nccwpck_require__(5317);
 const util_1 = __nccwpck_require__(9023);
 const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
@@ -534,20 +554,16 @@ function git(args, cwd) {
 }
 /**
  * The absolute path for a blueprint's repository_path, or undefined when it
- * would land outside the workspace, inside .git (in any case, for
- * case-insensitive file systems), or go through a symlink in the checkout.
+ * breaks the path rules (outside the workspace, in a .git folder or in
+ * .github/workflows) or goes through a symlink in the checkout.
  */
 function resolveInWorkspace(workspace, repositoryPath) {
+    const rel = (0, repositoryPath_1.cleanRepositoryPath)(repositoryPath);
+    if (!rel)
+        return undefined;
     const root = path.resolve(workspace);
-    const full = path.resolve(root, repositoryPath);
-    const rel = path.relative(root, full);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel))
-        return undefined;
-    const parts = rel.split(path.sep);
-    if (parts[0].toLowerCase() === '.git')
-        return undefined;
     let current = root;
-    for (const part of parts) {
+    for (const part of rel.split('/')) {
         current = path.join(current, part);
         try {
             if ((0, fs_1.lstatSync)(current).isSymbolicLink())
@@ -557,33 +573,63 @@ function resolveInWorkspace(workspace, repositoryPath) {
             break; // Does not exist yet, so neither does anything below it
         }
     }
-    return full;
+    return path.join(root, rel);
+}
+/**
+ * The file a path names on disk: on a file system that ignores case, agents.md
+ * and AGENTS.md are one. A file that does not exist yet has no identity.
+ */
+function fileIdentity(fullPath) {
+    try {
+        const { dev, ino } = (0, fs_1.lstatSync)(fullPath, { bigint: true });
+        return `${dev}:${ino}`;
+    }
+    catch {
+        return '';
+    }
 }
 /**
  * Generate mode: pull blueprints from LynxPrompt and write them to the repo.
  *
  * - Fetches this repository's blueprints from LynxPrompt
- * - Writes each blueprint to the file path it was synced from
+ * - Writes each blueprint to the file path it was synced from, when that is a
+ *   known location for instructions, or with allow-commands for commands,
+ *   skills and agents. No other file is written.
  * - Optionally auto-commits the changes
  */
 async function runGenerate(client, inputs, workspace) {
     const hierarchy = await (0, repo_1.findRepoHierarchy)(client, workspace, false);
     const blueprints = await (0, repo_1.listRepoBlueprints)(client, hierarchy);
     if (blueprints.length === 0) {
-        core.warning('No blueprints found in LynxPrompt for this repository.');
+        log.warning('No blueprints found in LynxPrompt for this repository.');
         core.setOutput('generated-count', 0);
         return;
     }
-    core.info(`Found ${blueprints.length} blueprint(s) to generate...`);
+    log.info(`Found ${blueprints.length} blueprint(s) to generate...`);
     let generatedCount = 0;
     const generatedFiles = [];
+    const written = new Set(); // Files on disk, whatever the spelling of their path
     for (const blueprintMeta of blueprints) {
         try {
             // The file path is the one the blueprint was synced from
-            const filePath = blueprintMeta.repository_path;
-            const fullPath = resolveInWorkspace(workspace, filePath);
+            const storedPath = blueprintMeta.repository_path;
+            const fullPath = resolveInWorkspace(workspace, storedPath);
             if (!fullPath) {
-                core.warning(`Skipping blueprint ${blueprintMeta.name}: path "${filePath}" is outside the repository.`);
+                log.warning(`Skipping blueprint ${blueprintMeta.name}: path ${JSON.stringify(storedPath)} is outside the repository or in a protected folder.`);
+                continue;
+            }
+            const filePath = (0, repositoryPath_1.cleanRepositoryPath)(storedPath);
+            const kind = (0, repositoryPath_1.fileKind)(filePath);
+            if (kind === null) {
+                log.warning(`Skipping ${filePath}: generate writes only files at the known locations of AI tools' instructions, with or without the allow-commands input. Pull it with 'lynxp pull ${blueprintMeta.id}'.`);
+                continue;
+            }
+            if (kind === 'command' && !inputs.allowCommands) {
+                log.warning(`Skipping ${filePath}: generate writes commands, skills and agents only when the allow-commands input is true.`);
+                continue;
+            }
+            if (written.has(fileIdentity(fullPath))) {
+                log.warning(`Skipping blueprint ${blueprintMeta.name}: another blueprint was already written to ${filePath}.`);
                 continue;
             }
             // Fetch full blueprint with content
@@ -600,22 +646,24 @@ async function runGenerate(client, inputs, workspace) {
                 // File doesn't exist yet
             }
             if (existingContent === blueprint.content) {
-                core.info(`Unchanged: ${filePath} (content identical)`);
+                written.add(fileIdentity(fullPath));
+                log.info(`Unchanged: ${filePath} (content identical)`);
                 continue;
             }
             // Write the file
             await fs.writeFile(fullPath, blueprint.content, 'utf-8');
-            core.info(`Generated: ${filePath}`);
+            written.add(fileIdentity(fullPath));
+            log.info(`Generated: ${filePath}`);
             generatedCount++;
             generatedFiles.push(filePath);
         }
         catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            core.error(`Failed to generate blueprint ${blueprintMeta.name}: ${msg}`);
+            log.error(`Failed to generate blueprint ${blueprintMeta.name}: ${msg}`);
         }
     }
-    core.info(`--- Generate Summary ---`);
-    core.info(`  Generated/updated: ${generatedCount} file(s)`);
+    log.info(`--- Generate Summary ---`);
+    log.info(`  Generated/updated: ${generatedCount} file(s)`);
     // With commit-changes, a file counts only once it reached the repository
     if (inputs.commitChanges && generatedCount > 0) {
         await autoCommit(workspace, generatedFiles);
@@ -627,7 +675,7 @@ async function runGenerate(client, inputs, workspace) {
  * the push fails, so the job fails instead of dropping the changes.
  */
 async function autoCommit(workspace, files) {
-    core.info('Auto-committing generated files...');
+    log.info('Auto-committing generated files...');
     try {
         // Configure git
         await git(['config', 'user.name', 'LynxPrompt Action'], workspace);
@@ -639,7 +687,7 @@ async function autoCommit(workspace, files) {
         // Check if there are staged changes
         try {
             await git(['diff', '--cached', '--quiet'], workspace);
-            core.info('No changes to commit (files unchanged after staging).');
+            log.info('No changes to commit (files unchanged after staging).');
             return;
         }
         catch {
@@ -649,7 +697,7 @@ async function autoCommit(workspace, files) {
         await git(['commit', '-m', 'chore: update AI config files from LynxPrompt'], workspace);
         // Push
         await git(['push'], workspace);
-        core.info('Changes committed and pushed successfully.');
+        log.info('Changes committed and pushed successfully.');
     }
     catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -701,6 +749,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.runSync = runSync;
 const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 const detector_1 = __nccwpck_require__(7110);
 const checksum_1 = __nccwpck_require__(1579);
 const repo_1 = __nccwpck_require__(3012);
@@ -711,19 +760,26 @@ const repo_1 = __nccwpck_require__(3012);
  * - Puts them in this repository's hierarchy, matched by file path
  * - Creates new blueprints or updates existing ones
  * - Skips files whose content matches the cloud version (by checksum)
+ * - Sends no content of a link, but applies the visibility the workflow sets to
+ *   a blueprint uploaded from that path before
  * - Fails the job if any file could not be synced
  */
 async function runSync(client, inputs, workspace) {
     const patterns = (0, detector_1.parseFilePatterns)(inputs.files);
-    const files = await (0, detector_1.detectConfigFiles)(workspace, patterns);
-    if (files.length === 0) {
-        core.warning('No AI configuration files found to sync.');
+    const skippedLinks = [];
+    const files = await (0, detector_1.detectConfigFiles)(workspace, patterns, { skippedLinks });
+    if (files.length === 0 && !(inputs.visibility && skippedLinks.length > 0)) {
+        log.warning('No AI configuration files found to sync.');
         core.setOutput('synced-count', 0);
         return;
     }
-    core.info(`Processing ${files.length} file(s) for sync...`);
-    const hierarchy = (await (0, repo_1.findRepoHierarchy)(client, workspace, true));
-    core.info(`Repository hierarchy: ${hierarchy.name} (${hierarchy.id})`);
+    log.info(`Processing ${files.length} file(s) for sync...`);
+    const hierarchy = await (0, repo_1.findRepoHierarchy)(client, workspace, files.length > 0);
+    if (!hierarchy) {
+        core.setOutput('synced-count', 0); // Only links, and nothing uploaded before
+        return;
+    }
+    log.info(`Repository hierarchy: ${hierarchy.name} (${hierarchy.id})`);
     // Fetch this repository's blueprints once for efficiency
     const existingBlueprints = await (0, repo_1.listRepoBlueprints)(client, hierarchy);
     const results = [];
@@ -735,37 +791,65 @@ async function runSync(client, inputs, workspace) {
         }
         catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            core.error(`Failed to sync ${file.relativePath}: ${msg}`);
+            log.error(`Failed to sync ${file.relativePath}: ${msg}`);
             failed.push(file.relativePath);
+        }
+    }
+    for (const name of skippedLinks) {
+        const existing = existingBlueprints.find((b) => b.repository_path === name);
+        if (!existing || !visibilityChanges(inputs, existing))
+            continue;
+        try {
+            await client.updateBlueprint(existing.id, visibilityUpdate(inputs, existing));
+            log.info(`Updated: visibility of ${name}, content kept`);
+            results.push({ file: name, blueprintName: name, action: 'updated', blueprintId: existing.id });
+        }
+        catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            log.error(`Failed to sync ${name}: ${msg}`);
+            failed.push(name);
         }
     }
     // Summary
     const created = results.filter((r) => r.action === 'created').length;
     const updated = results.filter((r) => r.action === 'updated').length;
     const unchanged = results.filter((r) => r.action === 'unchanged').length;
-    core.info('--- Sync Summary ---');
-    core.info(`  Created: ${created}`);
-    core.info(`  Updated: ${updated}`);
-    core.info(`  Unchanged: ${unchanged}`);
-    core.info(`  Failed: ${failed.length}`);
+    log.info('--- Sync Summary ---');
+    log.info(`  Created: ${created}`);
+    log.info(`  Updated: ${updated}`);
+    log.info(`  Unchanged: ${unchanged}`);
+    log.info(`  Failed: ${failed.length}`);
     core.setOutput('synced-count', created + updated);
     if (failed.length > 0) {
-        core.setFailed(`Failed to sync ${failed.length} of ${files.length} file(s): ${failed.join(', ')}`);
+        log.setFailed(`Failed to sync ${failed.length} of ${results.length + failed.length} file(s): ${failed.join(', ')}`);
     }
+}
+/**
+ * Whether the workflow sets a visibility the blueprint does not have. The list
+ * does not say which team a blueprint is shared with, so TEAM with a team-id is
+ * always sent.
+ */
+function visibilityChanges(inputs, existing) {
+    return (!!inputs.visibility &&
+        (inputs.visibility !== existing.visibility || (inputs.visibility === 'TEAM' && !!inputs.teamId)));
+}
+/** Visibility changes only when the workflow sets it, so a blueprint published or shared from the web stays that way. */
+function visibilityUpdate(inputs, existing) {
+    return {
+        expected_checksum: existing.content_checksum,
+        ...(inputs.visibility ? { visibility: inputs.visibility } : {}),
+        ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
+    };
 }
 async function syncFile(client, file, inputs, hierarchy, existingBlueprints) {
     // The blueprint of this file is the one at the same path in this repository
     const existing = existingBlueprints.find((b) => b.repository_path === file.blueprintName);
     if (existing) {
-        // A visibility the workflow sets is applied even when the content is
-        // unchanged. The list does not say which team a blueprint is shared
-        // with, so TEAM with a team-id is always sent.
-        const metaChanged = !!inputs.visibility &&
-            (inputs.visibility !== existing.visibility ||
-                (inputs.visibility === 'TEAM' && !!inputs.teamId));
+        // A visibility the workflow sets is applied even when the content is unchanged
+        const metaChanged = visibilityChanges(inputs, existing);
         const contentChanged = (0, checksum_1.contentChecksum)(file.content) !== existing.content_checksum;
         if (!contentChanged && !metaChanged) {
-            core.info(`Unchanged: ${file.relativePath} (checksum match)`);
+            log.info(`Unchanged: ${file.relativePath} (checksum match)`);
             return {
                 file: file.relativePath,
                 blueprintName: file.blueprintName,
@@ -773,15 +857,11 @@ async function syncFile(client, file, inputs, hierarchy, existingBlueprints) {
                 blueprintId: existing.id,
             };
         }
-        // Visibility changes only when the workflow sets it, so a blueprint
-        // published or shared from the web stays that way
         const updated = await client.updateBlueprint(existing.id, {
             ...(contentChanged ? { content: file.content } : {}),
-            expected_checksum: existing.content_checksum,
-            ...(inputs.visibility ? { visibility: inputs.visibility } : {}),
-            ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
+            ...visibilityUpdate(inputs, existing),
         });
-        core.info(`Updated: ${file.relativePath} -> blueprint ${updated.id}`);
+        log.info(`Updated: ${file.relativePath} -> blueprint ${updated.id}`);
         return {
             file: file.relativePath,
             blueprintName: file.blueprintName,
@@ -800,7 +880,7 @@ async function syncFile(client, file, inputs, hierarchy, existingBlueprints) {
         repository_path: file.blueprintName,
         ...(inputs.teamId ? { team_id: inputs.teamId } : {}),
     });
-    core.info(`Created: ${file.relativePath} -> blueprint ${created.id}`);
+    log.info(`Created: ${file.relativePath} -> blueprint ${created.id}`);
     return {
         file: file.relativePath,
         blueprintName: file.blueprintName,
@@ -854,6 +934,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.runValidate = runValidate;
 exports.validateFile = validateFile;
 const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 const types_1 = __nccwpck_require__(2433);
 const detector_1 = __nccwpck_require__(7110);
 const comment_1 = __nccwpck_require__(6303);
@@ -871,7 +952,7 @@ const MAX_CONTENT_LENGTH = 500_000;
  */
 async function runValidate(_client, inputs, workspace) {
     const patterns = (0, detector_1.parseFilePatterns)(inputs.files);
-    const files = await (0, detector_1.detectConfigFiles)(workspace, patterns);
+    const files = await (0, detector_1.detectConfigFiles)(workspace, patterns, { configLinks: true });
     const results = [];
     // Validate each detected file
     for (const file of files) {
@@ -885,7 +966,7 @@ async function runValidate(_client, inputs, workspace) {
             const normalizedPlatform = platform.toLowerCase().trim();
             const expectedTypes = types_1.PLATFORM_TYPE_MAP[normalizedPlatform];
             if (!expectedTypes) {
-                core.warning(`Unknown platform: ${platform}. Skipping platform check.`);
+                log.warning(`Unknown platform: ${platform}. Skipping platform check.`);
                 continue;
             }
             const hasAny = expectedTypes.some((t) => detectedTypes.has(t));
@@ -903,14 +984,14 @@ async function runValidate(_client, inputs, workspace) {
     }
     const allPassed = results.every((r) => r.passed);
     // Log results
-    core.info('--- Validation Results ---');
+    log.info('--- Validation Results ---');
     for (const r of results) {
         const icon = r.passed ? 'PASS' : 'FAIL';
-        core.info(`  [${icon}] ${r.file}`);
+        log.info(`  [${icon}] ${r.file}`);
         for (const e of r.errors)
-            core.error(`    ${e}`, { file: r.file });
+            log.error(`    ${e}`, { file: r.file });
         for (const w of r.warnings)
-            core.warning(`    ${w}`, { file: r.file });
+            log.warning(`    ${w}`, { file: r.file });
     }
     // Post PR comment
     const commentBody = (0, comment_1.formatValidationComment)(results, allPassed);
@@ -918,7 +999,7 @@ async function runValidate(_client, inputs, workspace) {
     // Set outputs
     core.setOutput('validation-passed', allPassed);
     if (!allPassed) {
-        core.setFailed('AI config validation failed. See details above.');
+        log.setFailed('AI config validation failed. See details above.');
     }
 }
 /**
@@ -996,24 +1077,67 @@ exports.PLATFORM_TYPE_MAP = {
 /***/ },
 
 /***/ 3910
-(__unused_webpack_module, exports) {
+(__unused_webpack_module, exports, __nccwpck_require__) {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.DEFAULT_API_URL = void 0;
 exports.resolveApiUrl = resolveApiUrl;
-exports.DEFAULT_API_URL = 'https://lynxprompt.geiser.cloud';
-const LEGACY_API_URLS = ['https://lynxprompt.com', 'https://lynxprompt.com/'];
+const net_1 = __nccwpck_require__(9278);
+exports.DEFAULT_API_URL = 'https://lynxprompt.com';
+const LEGACY_API_URL = 'https://lynxprompt.geiser.cloud';
+/** Loopback, private, link-local and tailnet (100.64.0.0/10) addresses. */
+const PRIVATE_ADDRESSES = new net_1.BlockList();
+for (const [address, prefix] of [
+    ['127.0.0.0', 8],
+    ['10.0.0.0', 8],
+    ['172.16.0.0', 12],
+    ['192.168.0.0', 16],
+    ['169.254.0.0', 16],
+    ['100.64.0.0', 10],
+]) {
+    PRIVATE_ADDRESSES.addSubnet(address, prefix, 'ipv4');
+}
+for (const [address, prefix] of [
+    ['::1', 128],
+    ['fc00::', 7],
+    ['fe80::', 10],
+]) {
+    PRIVATE_ADDRESSES.addSubnet(address, prefix, 'ipv6');
+}
+/** Names that only resolve on this computer, a local network or a tailnet. */
+const PRIVATE_NAME = /(^|\.)localhost$|\.(local|lan|internal|home\.arpa|ts\.net)$/;
+function isPrivateHost(hostname) {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const family = (0, net_1.isIP)(host);
+    if (family !== 0) {
+        return PRIVATE_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4');
+    }
+    return PRIVATE_NAME.test(host) || !host.includes('.');
+}
 /**
  * Resolve the api-url input. Empty means the official instance. A workflow
- * that pinned the old official host (https://lynxprompt.com) is moved to the
- * new one, because that host only proxies the API until it lapses. Any other
- * URL is a self-hosted instance and is kept as given.
+ * that names the previous official host is moved to the current one, because
+ * that host only redirects. Any other URL is a self-hosted instance and is
+ * kept as given. Throws when the URL is not usable: it needs https, or http on
+ * a private host. The VS Code extension and the MCP server apply the same rule.
  */
 function resolveApiUrl(input) {
-    const value = input.trim();
-    if (!value || LEGACY_API_URLS.includes(value)) {
+    const value = input.trim().replace(/\/+$/, '');
+    if (!value)
+        return exports.DEFAULT_API_URL;
+    let url;
+    try {
+        url = new URL(value);
+    }
+    catch {
+        throw new Error(`api-url is not a valid URL: ${value}`);
+    }
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivateHost(url.hostname))) {
+        throw new Error(`api-url must start with https:// (http:// works only for localhost and private network hosts): ${value}`);
+    }
+    if (url.pathname === '/' && (url.origin === exports.DEFAULT_API_URL || url.origin === LEGACY_API_URL)) {
         return exports.DEFAULT_API_URL;
     }
     return value;
@@ -1086,8 +1210,8 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.upsertPrComment = upsertPrComment;
 exports.formatValidationComment = formatValidationComment;
 exports.formatDiffComment = formatDiffComment;
-const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
+const log = __importStar(__nccwpck_require__(284));
 /** Older releases gave both modes this marker; their titles tell them apart. */
 const LEGACY_MARKER = '<!-- lynxprompt-action -->';
 const LEGACY_TITLE = {
@@ -1104,12 +1228,12 @@ function marker(mode) {
  */
 async function upsertPrComment(mode, body, token = process.env.GITHUB_TOKEN) {
     if (!token) {
-        core.warning('No GitHub token, so no PR comment. The github-token input defaults to the workflow token; set it if your workflow overrides it with an empty value.');
+        log.warning('No GitHub token, so no PR comment. The github-token input defaults to the workflow token; set it if your workflow overrides it with an empty value.');
         return;
     }
     const context = github.context;
     if (!context.payload.pull_request) {
-        core.info('Not a pull request context, skipping PR comment.');
+        log.info('Not a pull request context, skipping PR comment.');
         return;
     }
     const octokit = github.getOctokit(token);
@@ -1129,7 +1253,7 @@ async function upsertPrComment(mode, body, token = process.env.GITHUB_TOKEN) {
             return first === LEGACY_MARKER && !!heading?.includes(LEGACY_TITLE[mode]);
         });
     if (existing) {
-        core.debug(`Updating existing comment ${existing.id}`);
+        log.debug(`Updating existing comment ${existing.id}`);
         await octokit.rest.issues.updateComment({
             ...repo,
             comment_id: existing.id,
@@ -1137,14 +1261,14 @@ async function upsertPrComment(mode, body, token = process.env.GITHUB_TOKEN) {
         });
     }
     else {
-        core.debug('Creating new PR comment');
+        log.debug('Creating new PR comment');
         await octokit.rest.issues.createComment({
             ...repo,
             issue_number: prNumber,
             body: fullBody,
         });
     }
-    core.info('PR comment posted successfully.');
+    log.info('PR comment posted successfully.');
 }
 /**
  * Format validation results as a Markdown comment body.
@@ -1167,7 +1291,7 @@ function formatValidationComment(results, allPassed) {
             ...result.errors.map((e) => `:x: ${e}`),
             ...result.warnings.map((w) => `:warning: ${w}`),
         ].join('<br>') || 'OK';
-        body += `| \`${result.file}\` | ${status} | ${details} |\n`;
+        body += `| \`${log.oneLine(result.file)}\` | ${status} | ${details} |\n`;
     }
     const passCount = results.filter((r) => r.passed).length;
     body += `\n**${passCount}/${results.length}** files passed validation.\n`;
@@ -1195,7 +1319,7 @@ function formatDiffComment(results) {
         'cloud-only': ':cloud: Cloud only',
     };
     for (const result of results) {
-        body += `| \`${result.file}\` | ${result.blueprintName} (${result.type}) | ${statusIcons[result.status]} | ${result.details ?? '-'} |\n`;
+        body += `| \`${log.oneLine(result.file)}\` | ${log.oneLine(result.blueprintName)} (${log.oneLine(result.type)}) | ${statusIcons[result.status]} | ${result.details ?? '-'} |\n`;
     }
     const matchCount = results.filter((r) => r.status === 'match').length;
     const driftCount = results.filter((r) => r.status === 'drift').length;
@@ -1258,7 +1382,7 @@ exports.DEFAULT_PATTERNS = void 0;
 exports.parseFilePatterns = parseFilePatterns;
 exports.expandBraces = expandBraces;
 exports.detectConfigFiles = detectConfigFiles;
-const core = __importStar(__nccwpck_require__(7484));
+const log = __importStar(__nccwpck_require__(284));
 const glob = __importStar(__nccwpck_require__(7206));
 const fs = __importStar(__nccwpck_require__(1943));
 const path = __importStar(__nccwpck_require__(6928));
@@ -1337,28 +1461,46 @@ function rootPattern(workspace, pattern) {
     return negate ? `!${rooted}` : rooted;
 }
 /**
- * Detect AI configuration files in the workspace.
+ * Detect AI configuration files in the workspace. Links are skipped with a
+ * warning, because their content comes from another file; `skippedLinks` gets
+ * their blueprint names. With `configLinks` (validate and diff, which send no
+ * content) a link to another config file of the workspace counts as one, as
+ * when CLAUDE.md links to AGENTS.md.
  */
-async function detectConfigFiles(workspace, patterns) {
+async function detectConfigFiles(workspace, patterns, { configLinks = false, skippedLinks = [] } = {}) {
     const detected = [];
     // Build the glob pattern with exclusions. @actions/glob resolves relative
     // patterns against the process cwd, so root them at the workspace.
     const excludePatterns = EXCLUDED_DIRS.map((d) => `!**/${d}/**`);
     const allPatterns = [...patterns, ...excludePatterns].map((p) => rootPattern(workspace, p));
-    core.debug(`Glob patterns: ${allPatterns.join(', ')}`);
+    log.debug(`Glob patterns: ${allPatterns.join(', ')}`);
     const globber = await glob.create(allPatterns.join('\n'), {
         followSymbolicLinks: false,
     });
     const files = await globber.glob();
-    core.info(`Found ${files.length} config file(s)`);
+    log.info(`Found ${files.length} config file(s)`);
+    const root = await fs.realpath(workspace);
     for (const filePath of files) {
         const relativePath = path.relative(workspace, filePath);
         const type = (0, mapper_1.mapFileToType)(relativePath);
         if (!type) {
-            core.warning(`Skipping unrecognized file: ${relativePath}`);
+            log.warning(`Skipping unrecognized file: ${relativePath}`);
             continue;
         }
-        const content = await fs.readFile(filePath, 'utf-8');
+        // The file itself or a folder above it can be a link
+        const target = await fs.realpath(filePath).catch(() => null);
+        const real = target === null ? null : path.relative(root, target);
+        if (real === null || /^\.\.($|[\\/])/.test(real) || path.isAbsolute(real)) {
+            log.warning(`Skipping ${relativePath}: it is not a file inside the repository.`);
+            skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
+            continue;
+        }
+        if (real !== relativePath && !(configLinks && (0, mapper_1.mapFileToType)(real))) {
+            log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
+            skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
+            continue;
+        }
+        const content = await fs.readFile(target, 'utf-8');
         const blueprintName = (0, mapper_1.buildBlueprintName)(relativePath, workspace);
         detected.push({
             path: filePath,
@@ -1367,11 +1509,78 @@ async function detectConfigFiles(workspace, patterns) {
             content,
             blueprintName,
         });
-        core.debug(`Detected: ${relativePath} -> ${type} (${blueprintName})`);
+        log.debug(`Detected: ${relativePath} -> ${type} (${blueprintName})`);
     }
     return detected;
 }
 //# sourceMappingURL=detector.js.map
+
+/***/ },
+
+/***/ 284
+(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.setFailed = exports.error = exports.warning = exports.debug = exports.info = void 0;
+exports.oneLine = oneLine;
+const core = __importStar(__nccwpck_require__(7484));
+/**
+ * Text on one log line. Names, ids, paths and error texts come from the server
+ * or the repository, and the runner reads a line that starts with "::" or
+ * holds "##[" as a workflow command.
+ */
+function oneLine(text) {
+    return text
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+        .replace(/##\[/g, '# #[')
+        .replace(/^(\s*):(?=:)/, '$1: ');
+}
+const info = (message) => core.info(oneLine(message));
+exports.info = info;
+const debug = (message) => core.debug(oneLine(message));
+exports.debug = debug;
+const warning = (message, ...properties) => core.warning(oneLine(message), ...properties);
+exports.warning = warning;
+const error = (message, ...properties) => core.error(oneLine(message), ...properties);
+exports.error = error;
+const setFailed = (message) => core.setFailed(oneLine(message));
+exports.setFailed = setFailed;
+//# sourceMappingURL=log.js.map
 
 /***/ },
 
@@ -1614,6 +1823,170 @@ async function listRepoBlueprints(client, hierarchy) {
     return all.filter((b) => b.hierarchy_id === hierarchy.id && !!b.repository_path);
 }
 //# sourceMappingURL=repo.js.map
+
+/***/ },
+
+/***/ 5251
+(__unused_webpack_module, exports) {
+
+"use strict";
+
+/**
+ * The rules for a blueprint's repository path: where in a repository its file
+ * may be written, and which of those places hold instructions. Nobody is there
+ * to answer a question in a workflow, so generate goes by the location alone.
+ *
+ * cleanRepositoryPath and isProtectedPath follow LynxPrompt's
+ * packages/shared/src/repository-path.ts (change both), and refuse more: here a
+ * path is never trimmed, and no part of it may end in a dot or a space.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.cleanRepositoryPath = cleanRepositoryPath;
+exports.isProtectedPath = isProtectedPath;
+exports.fileKind = fileKind;
+// C0 and C1 controls, line separators, and the characters that reorder text
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+/**
+ * The path with "/" separators and "." and ".." segments resolved, or null when
+ * it does not name a file a blueprint may be written to: an absolute path, a
+ * drive letter, a ".." that leaves the repository, a segment that ends in a dot
+ * or a space, control characters, or a protected path.
+ */
+function cleanRepositoryPath(input) {
+    if (typeof input !== 'string')
+        return null;
+    const path = input.replace(/\\/g, '/');
+    if (CONTROL_CHARACTERS.test(path) || path.startsWith('/') || /^[a-z]:/i.test(path))
+        return null;
+    const segments = [];
+    for (const segment of path.split('/')) {
+        if (segment === '' || segment === '.')
+            continue;
+        if (segment === '..') {
+            if (segments.pop() === undefined)
+                return null;
+        }
+        else if (/[. ]$/.test(segment) || segmentName(segment) === '') {
+            return null; // Windows reads "a. " as "a", and "..:x" as ".."
+        }
+        else {
+            segments.push(segment);
+        }
+    }
+    if (segments.length === 0)
+        return null;
+    const clean = segments.join('/');
+    // Again, now that the segments in front of a drive letter are gone ("a/../C:/x")
+    if (/^[a-z]:/i.test(clean))
+        return null;
+    return isProtectedPath(clean) ? null : clean;
+}
+/**
+ * A path segment as the file system may read it: some ignore case, invisible
+ * characters, trailing dots and spaces, or a ":stream" suffix.
+ */
+function segmentName(segment) {
+    return segment
+        .normalize('NFKC')
+        .replace(/\p{Cf}/gu, '')
+        .toUpperCase()
+        .toLowerCase()
+        .split(':')[0]
+        .replace(/[. ]+$/, '');
+}
+/** Whether a path is inside a .git folder or .github/workflows, at any depth. */
+function isProtectedPath(path) {
+    const names = path.split(/[\\/]/).map(segmentName);
+    // "git~1" is the short name Windows gives ".git"
+    return names.some((name, i) => /^(\.git|git~\d+)$/.test(name) ||
+        (/^(\.github|github~\d+)$/.test(name) && /^(workflows|workfl~\d+)$/.test(names[i + 1] ?? '')));
+}
+// The locations below are those of LynxPrompt's packages/shared/src/platforms.ts
+// and agent-assets.ts, in lower case. A project can hold them in any folder.
+/** Instruction files, in any folder that is not a tool's own (".claude/..."). */
+const INSTRUCTION_FILES = new Set([
+    'agents.md', 'claude.md', 'gemini.md', 'qwen.md', 'warp.md', 'crush.md', 'aider.md',
+    '.cursorrules', '.windsurfrules', '.clinerules', '.rules', '.goosehints',
+    'llms.txt', 'llms-full.txt',
+]);
+/** Instruction files inside a tool's folder. */
+const TOOL_INSTRUCTION_FILES = new Set([
+    '.claude/claude.md', '.github/copilot-instructions.md', '.junie/agents.md',
+    '.junie/guidelines.md', '.openhands/microagents/repo.md',
+]);
+/** Folders whose every .md and .mdc file is a rule. */
+const RULE_FOLDERS = [
+    '.agents/rules', '.augment/rules', '.claude/rules', '.cline/rules', '.clinerules',
+    '.cursor/rules', '.devin/rules', '.firebender/rules', '.github/instructions', '.grok/rules',
+    '.junie/rules', '.kilocode/rules', '.kiro/steering', '.roo/rules', '.tabnine/guidelines',
+    '.trae/rules', '.windsurf/rules',
+];
+/** Folders of commands (or prompts, or workflows) and their extension. */
+const COMMAND_FOLDERS = [
+    ['.augment/commands', '.md'], ['.claude/commands', '.md'], ['.clinerules/workflows', '.md'],
+    ['.crush/commands', '.md'], ['.cursor/commands', '.md'], ['.devin/workflows', '.md'],
+    ['.factory/commands', '.md'], ['.firebender/commands', '.mdc'], ['.gemini/commands', '.toml'],
+    ['.github/prompts', '.prompt.md'], ['.junie/commands', '.md'], ['.kilo/commands', '.md'],
+    ['.kiro/prompts', '.md'], ['.opencode/commands', '.md'], ['.pi/prompts', '.md'],
+    ['.qwen/commands', '.md'], ['.roo/commands', '.md'], ['.trae/commands', '.md'],
+];
+/** Folders of agents, one file each, and their extension. */
+const AGENT_FOLDERS = [
+    ['.agents/agents', '.md'], ['.augment/agents', '.md'], ['.claude/agents', '.md'],
+    ['.cline/agents', '.md'], ['.codex/agents', '.toml'], ['.cursor/agents', '.md'],
+    ['.devin/agents', '.md'], ['.factory/droids', '.md'], ['.gemini/agents', '.md'],
+    ['.github/agents', '.agent.md'], ['.junie/agents', '.md'], ['.kilo/agents', '.md'],
+    ['.kiro/agents', '.json'], ['.kiro/agents', '.md'], ['.opencode/agents', '.md'],
+    ['.qwen/agents', '.md'], ['.trae/agents', '.md'],
+];
+/** Every tool folder above, and others that hold settings or scripts. */
+const TOOL_FOLDERS = new Set([
+    ...[
+        ...TOOL_INSTRUCTION_FILES, ...RULE_FOLDERS,
+        ...COMMAND_FOLDERS.map(([folder]) => folder), ...AGENT_FOLDERS.map(([folder]) => folder),
+    ].map((location) => location.split('/')[0]),
+    '.aider', '.amazonq', '.codeium', '.continue', '.copilot', '.githooks', '.goose', '.husky', '.idea',
+    '.idx', '.kilo', '.mcp', '.vibe', '.vscode', '.zed',
+]);
+/** Folder names tools load files from that run or start something. */
+const COMMAND_FOLDER_NAME = /^(agents?|commands?|droids?|hooks?|modes?|plugins?|prompts?|scripts?|skills?|workflows?)$/;
+/** A skill: "<tool folder>/skills/<name>/SKILL.md". */
+const SKILL_FILE = /^\.[\w-]+\/(agent\/)?skills\/[^/]+\/skill\.md$/;
+/** Folders in .clinerules, which is itself a rules folder, that hold something else. */
+const CLINE_FOLDERS = new Set(['workflows', 'skills', 'hooks', 'agents', 'commands', 'prompts']);
+/**
+ * What a blueprint file at a clean path is: instructions, a command (which here
+ * covers skills and agents too), or null for any other file.
+ */
+function fileKind(path) {
+    const segments = path.toLowerCase().split('/');
+    const names = path.split('/').map(segmentName);
+    const isInstructionFile = INSTRUCTION_FILES.has(segments[segments.length - 1]);
+    const folders = names.slice(0, -1);
+    const hidden = folders.findIndex((name) => name.startsWith('.'));
+    if (hidden < 0)
+        return isInstructionFile ? 'instructions' : null;
+    // The part from the tool's own folder on ("apps/web/.cursor/rules/a.mdc")
+    const tool = folders.findIndex((name) => TOOL_FOLDERS.has(name));
+    if (tool < 0 && isInstructionFile && !folders.slice(hidden).some((name) => COMMAND_FOLDER_NAME.test(name))) {
+        return 'instructions'; // An ordinary hidden folder (".devcontainer/AGENTS.md")
+    }
+    const at = tool < 0 ? hidden : tool;
+    // One tool's folder inside another's is not a location any table lists
+    if (names.slice(at + 1, -1).some((name) => name.startsWith('.')))
+        return null;
+    const inTool = segments.slice(at).join('/');
+    if (TOOL_INSTRUCTION_FILES.has(inTool))
+        return 'instructions';
+    const isIn = ([folder, extension]) => inTool.startsWith(`${folder}/`) && inTool.endsWith(extension) && !inTool.endsWith(`/${extension}`);
+    if (COMMAND_FOLDERS.some(isIn) || AGENT_FOLDERS.some(isIn) || SKILL_FILE.test(inTool))
+        return 'command';
+    if (RULE_FOLDERS.some((folder) => isIn([folder, '.md']) || isIn([folder, '.mdc']))) {
+        return names[at] === '.clinerules' && CLINE_FOLDERS.has(names[at + 1]) ? null : 'instructions';
+    }
+    return null;
+}
+//# sourceMappingURL=repositoryPath.js.map
 
 /***/ },
 

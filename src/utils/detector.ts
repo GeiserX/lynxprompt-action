@@ -1,4 +1,4 @@
-import * as core from '@actions/core';
+import * as log from './log';
 import * as glob from '@actions/glob';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -80,11 +80,16 @@ function rootPattern(workspace: string, pattern: string): string {
 }
 
 /**
- * Detect AI configuration files in the workspace.
+ * Detect AI configuration files in the workspace. Links are skipped with a
+ * warning, because their content comes from another file; `skippedLinks` gets
+ * their blueprint names. With `configLinks` (validate and diff, which send no
+ * content) a link to another config file of the workspace counts as one, as
+ * when CLAUDE.md links to AGENTS.md.
  */
 export async function detectConfigFiles(
   workspace: string,
   patterns: string[],
+  { configLinks = false, skippedLinks = [] }: { configLinks?: boolean; skippedLinks?: string[] } = {},
 ): Promise<DetectedFile[]> {
   const detected: DetectedFile[] = [];
 
@@ -95,25 +100,40 @@ export async function detectConfigFiles(
     rootPattern(workspace, p),
   );
 
-  core.debug(`Glob patterns: ${allPatterns.join(', ')}`);
+  log.debug(`Glob patterns: ${allPatterns.join(', ')}`);
 
   const globber = await glob.create(allPatterns.join('\n'), {
     followSymbolicLinks: false,
   });
 
   const files = await globber.glob();
-  core.info(`Found ${files.length} config file(s)`);
+  log.info(`Found ${files.length} config file(s)`);
 
+  const root = await fs.realpath(workspace);
   for (const filePath of files) {
     const relativePath = path.relative(workspace, filePath);
     const type = mapFileToType(relativePath);
 
     if (!type) {
-      core.warning(`Skipping unrecognized file: ${relativePath}`);
+      log.warning(`Skipping unrecognized file: ${relativePath}`);
       continue;
     }
 
-    const content = await fs.readFile(filePath, 'utf-8');
+    // The file itself or a folder above it can be a link
+    const target = await fs.realpath(filePath).catch(() => null);
+    const real = target === null ? null : path.relative(root, target);
+    if (real === null || /^\.\.($|[\\/])/.test(real) || path.isAbsolute(real)) {
+      log.warning(`Skipping ${relativePath}: it is not a file inside the repository.`);
+      skippedLinks.push(buildBlueprintName(relativePath, workspace));
+      continue;
+    }
+    if (real !== relativePath && !(configLinks && mapFileToType(real))) {
+      log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
+      skippedLinks.push(buildBlueprintName(relativePath, workspace));
+      continue;
+    }
+
+    const content = await fs.readFile(target!, 'utf-8');
     const blueprintName = buildBlueprintName(relativePath, workspace);
 
     detected.push({
@@ -124,7 +144,7 @@ export async function detectConfigFiles(
       blueprintName,
     });
 
-    core.debug(`Detected: ${relativePath} -> ${type} (${blueprintName})`);
+    log.debug(`Detected: ${relativePath} -> ${type} (${blueprintName})`);
   }
 
   return detected;

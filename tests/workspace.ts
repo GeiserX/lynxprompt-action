@@ -36,6 +36,7 @@ export function inputs(overrides: Partial<ActionInputs> = {}): ActionInputs {
     platforms: [],
     failOnDrift: false,
     commitChanges: false,
+    allowCommands: false,
     ...overrides,
   };
 }

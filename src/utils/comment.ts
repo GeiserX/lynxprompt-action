@@ -1,6 +1,6 @@
-import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { ValidationResult, DiffResult } from '../types';
+import * as log from './log';
 
 /** The modes that post a PR comment, each to its own comment. */
 export type CommentMode = 'diff' | 'validate';
@@ -27,7 +27,7 @@ export async function upsertPrComment(
   token: string | undefined = process.env.GITHUB_TOKEN,
 ): Promise<void> {
   if (!token) {
-    core.warning(
+    log.warning(
       'No GitHub token, so no PR comment. The github-token input defaults to the workflow token; set it if your workflow overrides it with an empty value.',
     );
     return;
@@ -35,7 +35,7 @@ export async function upsertPrComment(
 
   const context = github.context;
   if (!context.payload.pull_request) {
-    core.info('Not a pull request context, skipping PR comment.');
+    log.info('Not a pull request context, skipping PR comment.');
     return;
   }
 
@@ -61,14 +61,14 @@ export async function upsertPrComment(
     });
 
   if (existing) {
-    core.debug(`Updating existing comment ${existing.id}`);
+    log.debug(`Updating existing comment ${existing.id}`);
     await octokit.rest.issues.updateComment({
       ...repo,
       comment_id: existing.id,
       body: fullBody,
     });
   } else {
-    core.debug('Creating new PR comment');
+    log.debug('Creating new PR comment');
     await octokit.rest.issues.createComment({
       ...repo,
       issue_number: prNumber,
@@ -76,7 +76,7 @@ export async function upsertPrComment(
     });
   }
 
-  core.info('PR comment posted successfully.');
+  log.info('PR comment posted successfully.');
 }
 
 /**
@@ -108,7 +108,7 @@ export function formatValidationComment(
       ...result.warnings.map((w) => `:warning: ${w}`),
     ].join('<br>') || 'OK';
 
-    body += `| \`${result.file}\` | ${status} | ${details} |\n`;
+    body += `| \`${log.oneLine(result.file)}\` | ${status} | ${details} |\n`;
   }
 
   const passCount = results.filter((r) => r.passed).length;
@@ -147,7 +147,7 @@ export function formatDiffComment(results: DiffResult[]): string {
   };
 
   for (const result of results) {
-    body += `| \`${result.file}\` | ${result.blueprintName} (${result.type}) | ${statusIcons[result.status]} | ${result.details ?? '-'} |\n`;
+    body += `| \`${log.oneLine(result.file)}\` | ${log.oneLine(result.blueprintName)} (${log.oneLine(result.type)}) | ${statusIcons[result.status]} | ${result.details ?? '-'} |\n`;
   }
 
   const matchCount = results.filter((r) => r.status === 'match').length;

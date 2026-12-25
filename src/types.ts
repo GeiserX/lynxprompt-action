@@ -80,6 +80,8 @@ export interface ActionInputs {
   platforms: string[];
   failOnDrift: boolean;
   commitChanges: boolean;
+  /** Generate also writes commands, skills and agents. */
+  allowCommands: boolean;
 }
 
 export interface DetectedFile {

@@ -118,8 +118,12 @@ export class FakeLynxPrompt {
   private async handle(url: string, init: RequestInit): Promise<Response> {
     const u = new URL(url);
     const method = init.method ?? 'GET';
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    this.calls.push({ method, path: u.pathname + u.search, body });
+    const sent = init.body ? JSON.parse(String(init.body)) : undefined;
+    this.calls.push({ method, path: u.pathname + u.search, body: sent });
+    // Both write routes read content_base64 in place of content
+    const body = sent?.content_base64 !== undefined
+      ? { ...sent, content: Buffer.from(sent.content_base64, 'base64').toString('utf-8') }
+      : sent;
 
     const auth = (init.headers as Record<string, string>)?.Authorization;
     if (auth !== `Bearer ${TOKEN}`) {

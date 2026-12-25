@@ -12,6 +12,7 @@ vi.mock('@actions/glob', () => ({
 
 vi.mock('fs/promises', () => ({
   readFile: vi.fn(),
+  realpath: vi.fn(async (p: string) => p),
 }));
 
 import * as core from '@actions/core';

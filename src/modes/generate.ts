@@ -1,10 +1,12 @@
 import * as core from '@actions/core';
+import * as log from '../utils/log';
 import * as fs from 'fs/promises';
 import { lstatSync } from 'fs';
 import * as path from 'path';
 import { LynxPromptClient } from '../api';
 import { ActionInputs } from '../types';
 import { findRepoHierarchy, listRepoBlueprints } from '../utils/repo';
+import { cleanRepositoryPath, fileKind } from '../utils/repositoryPath';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
@@ -17,21 +19,18 @@ function git(args: string[], cwd: string) {
 
 /**
  * The absolute path for a blueprint's repository_path, or undefined when it
- * would land outside the workspace, inside .git (in any case, for
- * case-insensitive file systems), or go through a symlink in the checkout.
+ * breaks the path rules (outside the workspace, in a .git folder or in
+ * .github/workflows) or goes through a symlink in the checkout.
  */
 export function resolveInWorkspace(
   workspace: string,
   repositoryPath: string,
 ): string | undefined {
+  const rel = cleanRepositoryPath(repositoryPath);
+  if (!rel) return undefined;
   const root = path.resolve(workspace);
-  const full = path.resolve(root, repositoryPath);
-  const rel = path.relative(root, full);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
-  const parts = rel.split(path.sep);
-  if (parts[0].toLowerCase() === '.git') return undefined;
   let current = root;
-  for (const part of parts) {
+  for (const part of rel.split('/')) {
     current = path.join(current, part);
     try {
       if (lstatSync(current).isSymbolicLink()) return undefined;
@@ -39,14 +38,29 @@ export function resolveInWorkspace(
       break; // Does not exist yet, so neither does anything below it
     }
   }
-  return full;
+  return path.join(root, rel);
+}
+
+/**
+ * The file a path names on disk: on a file system that ignores case, agents.md
+ * and AGENTS.md are one. A file that does not exist yet has no identity.
+ */
+function fileIdentity(fullPath: string): string {
+  try {
+    const { dev, ino } = lstatSync(fullPath, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return '';
+  }
 }
 
 /**
  * Generate mode: pull blueprints from LynxPrompt and write them to the repo.
  *
  * - Fetches this repository's blueprints from LynxPrompt
- * - Writes each blueprint to the file path it was synced from
+ * - Writes each blueprint to the file path it was synced from, when that is a
+ *   known location for instructions, or with allow-commands for commands,
+ *   skills and agents. No other file is written.
  * - Optionally auto-commits the changes
  */
 export async function runGenerate(
@@ -58,24 +72,45 @@ export async function runGenerate(
   const blueprints = await listRepoBlueprints(client, hierarchy);
 
   if (blueprints.length === 0) {
-    core.warning('No blueprints found in LynxPrompt for this repository.');
+    log.warning('No blueprints found in LynxPrompt for this repository.');
     core.setOutput('generated-count', 0);
     return;
   }
 
-  core.info(`Found ${blueprints.length} blueprint(s) to generate...`);
+  log.info(`Found ${blueprints.length} blueprint(s) to generate...`);
 
   let generatedCount = 0;
   const generatedFiles: string[] = [];
+  const written = new Set<string>(); // Files on disk, whatever the spelling of their path
 
   for (const blueprintMeta of blueprints) {
     try {
       // The file path is the one the blueprint was synced from
-      const filePath = blueprintMeta.repository_path!;
-      const fullPath = resolveInWorkspace(workspace, filePath);
+      const storedPath = blueprintMeta.repository_path!;
+      const fullPath = resolveInWorkspace(workspace, storedPath);
       if (!fullPath) {
-        core.warning(
-          `Skipping blueprint ${blueprintMeta.name}: path "${filePath}" is outside the repository.`,
+        log.warning(
+          `Skipping blueprint ${blueprintMeta.name}: path ${JSON.stringify(storedPath)} is outside the repository or in a protected folder.`,
+        );
+        continue;
+      }
+      const filePath = cleanRepositoryPath(storedPath)!;
+      const kind = fileKind(filePath);
+      if (kind === null) {
+        log.warning(
+          `Skipping ${filePath}: generate writes only files at the known locations of AI tools' instructions, with or without the allow-commands input. Pull it with 'lynxp pull ${blueprintMeta.id}'.`,
+        );
+        continue;
+      }
+      if (kind === 'command' && !inputs.allowCommands) {
+        log.warning(
+          `Skipping ${filePath}: generate writes commands, skills and agents only when the allow-commands input is true.`,
+        );
+        continue;
+      }
+      if (written.has(fileIdentity(fullPath))) {
+        log.warning(
+          `Skipping blueprint ${blueprintMeta.name}: another blueprint was already written to ${filePath}.`,
         );
         continue;
       }
@@ -96,25 +131,27 @@ export async function runGenerate(
       }
 
       if (existingContent === blueprint.content) {
-        core.info(`Unchanged: ${filePath} (content identical)`);
+        written.add(fileIdentity(fullPath));
+        log.info(`Unchanged: ${filePath} (content identical)`);
         continue;
       }
 
       // Write the file
       await fs.writeFile(fullPath, blueprint.content, 'utf-8');
-      core.info(`Generated: ${filePath}`);
+      written.add(fileIdentity(fullPath));
+      log.info(`Generated: ${filePath}`);
       generatedCount++;
       generatedFiles.push(filePath);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      core.error(
+      log.error(
         `Failed to generate blueprint ${blueprintMeta.name}: ${msg}`,
       );
     }
   }
 
-  core.info(`--- Generate Summary ---`);
-  core.info(`  Generated/updated: ${generatedCount} file(s)`);
+  log.info(`--- Generate Summary ---`);
+  log.info(`  Generated/updated: ${generatedCount} file(s)`);
 
   // With commit-changes, a file counts only once it reached the repository
   if (inputs.commitChanges && generatedCount > 0) {
@@ -132,7 +169,7 @@ async function autoCommit(
   workspace: string,
   files: string[],
 ): Promise<void> {
-  core.info('Auto-committing generated files...');
+  log.info('Auto-committing generated files...');
 
   try {
     // Configure git
@@ -147,7 +184,7 @@ async function autoCommit(
     // Check if there are staged changes
     try {
       await git(['diff', '--cached', '--quiet'], workspace);
-      core.info('No changes to commit (files unchanged after staging).');
+      log.info('No changes to commit (files unchanged after staging).');
       return;
     } catch {
       // Non-zero exit means there are changes - this is expected
@@ -161,7 +198,7 @@ async function autoCommit(
 
     // Push
     await git(['push'], workspace);
-    core.info('Changes committed and pushed successfully.');
+    log.info('Changes committed and pushed successfully.');
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     throw new Error(
