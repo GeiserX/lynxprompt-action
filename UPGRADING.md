@@ -2,7 +2,7 @@
 
 ## Upgrade from 1.x
 
-Version 2 does one thing: it checks. It needs a LynxPrompt server of version 5, or no server at all. Workflows with `@v1` or a commit of 1.x keep the old code. A server of version 5 does not answer that code.
+Version 2 does one thing: it checks. It needs a LynxPrompt server of version 5, or no server at all. Workflows with `@v1` or a commit of 1.x keep the old code. A server of version 5 refuses the requests of that code and says what to do.
 
 1. On your machine, run `npx lynxprompt@5 pull` in the repository. It moves the links of version 4 to `.lynxprompt/items.json`. Commit that file, and delete `.lynxprompt/blueprints.yml`. If the repository has no links yet, run `npx lynxprompt@5 push <file>` for each file that you want to keep on the server.
 2. Make a new token that can only read, and save it as the secret of the repository.

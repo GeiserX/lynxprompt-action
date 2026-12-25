@@ -67,7 +67,7 @@ There are no outputs. The log, the annotations and the job summary show the resu
 
 When the server cannot be reached, you get a warning and the job stays green.
 
-## What it does with your token
+## Token and security
 
 - It sends the token only to the `server` in your workflow. It never takes a server from a file of the repository, from the environment or from a default.
 - It uses the token on `push`, `schedule`, `workflow_dispatch`, `merge_group`, and on `pull_request` from a branch of the same repository. On every other event, and for a fork, it compares only public items and says so.
