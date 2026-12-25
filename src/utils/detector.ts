@@ -127,7 +127,11 @@ export async function detectConfigFiles(
       skippedLinks.push(buildBlueprintName(relativePath, workspace));
       continue;
     }
-    if (real !== relativePath && !(configLinks && mapFileToType(real))) {
+    // On a file system that ignores case, the real path can differ in case only
+    const isLink =
+      real !== relativePath &&
+      (real.toLowerCase() !== relativePath.toLowerCase() || (await fs.lstat(filePath)).isSymbolicLink());
+    if (isLink && !(configLinks && mapFileToType(real))) {
       log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
       skippedLinks.push(buildBlueprintName(relativePath, workspace));
       continue;

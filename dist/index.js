@@ -1108,13 +1108,17 @@ for (const [address, prefix] of [
 }
 /** Names that only resolve on this computer, a local network or a tailnet. */
 const PRIVATE_NAME = /(^|\.)localhost$|\.(local|lan|internal|home\.arpa|ts\.net)$/;
+/**
+ * Whether a parsed host name is private. A name without any dot, such as a
+ * service container, counts; with a final dot ("to.") it is a public name.
+ */
 function isPrivateHost(hostname) {
-    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const family = (0, net_1.isIP)(host);
     if (family !== 0) {
         return PRIVATE_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4');
     }
-    return PRIVATE_NAME.test(host) || !host.includes('.');
+    return /^[a-z][a-z0-9_-]*$/.test(host) || PRIVATE_NAME.test(host.replace(/\.$/, ''));
 }
 /**
  * Resolve the api-url input. Empty means the official instance. A workflow
@@ -1134,7 +1138,9 @@ function resolveApiUrl(input) {
     catch {
         throw new Error(`api-url is not a valid URL: ${value}`);
     }
-    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivateHost(url.hostname))) {
+    // Only an ASCII address counts as private: parsing turns other characters into plain ones
+    const isPrivate = /^[\x21-\x7e]+$/.test(value) && isPrivateHost(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivate)) {
         throw new Error(`api-url must start with https:// (http:// works only for localhost and private network hosts): ${value}`);
     }
     if (url.pathname === '/' && (url.origin === exports.DEFAULT_API_URL || url.origin === LEGACY_API_URL)) {
@@ -1495,7 +1501,10 @@ async function detectConfigFiles(workspace, patterns, { configLinks = false, ski
             skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
             continue;
         }
-        if (real !== relativePath && !(configLinks && (0, mapper_1.mapFileToType)(real))) {
+        // On a file system that ignores case, the real path can differ in case only
+        const isLink = real !== relativePath &&
+            (real.toLowerCase() !== relativePath.toLowerCase() || (await fs.lstat(filePath)).isSymbolicLink());
+        if (isLink && !(configLinks && (0, mapper_1.mapFileToType)(real))) {
             log.warning(`Skipping ${relativePath}: it is a link to ${real}.`);
             skippedLinks.push((0, mapper_1.buildBlueprintName)(relativePath, workspace));
             continue;

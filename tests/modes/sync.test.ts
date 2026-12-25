@@ -101,6 +101,13 @@ describe('runSync', () => {
     expect(core.setFailed).not.toHaveBeenCalled();
   });
 
+  it.skipIf(!fs.existsSync(path.join(process.cwd(), 'PACKAGE.JSON')))(
+    'syncs a file whose name on disk differs in case only, where the file system ignores case', async () => {
+      const ws = makeWorkspace({ 'agents.md': AGENTS });
+      await runSync(client, inputs({ files: 'AGENTS.md' }), ws);
+      expect(server.blueprints.map((b) => b.content)).toEqual([AGENTS]);
+    });
+
   it('a second sync of unchanged files sends no write', async () => {
     const ws = makeWorkspace({ 'AGENTS.md': AGENTS, 'CLAUDE.md': CLAUDE });
     await runSync(client, inputs(), ws);
