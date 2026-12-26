@@ -8,14 +8,14 @@
 
 # LynxPrompt Action
 
-This action checks the files that coding agents read in your repository: skills, instructions such as `AGENTS.md`, agents and MCP configurations. It can also compare them with a [LynxPrompt](https://github.com/GeiserX/LynxPrompt) server.
+This action checks the files that coding agents read in your repository: skills, instructions such as `AGENTS.md`, definitions of agents, and MCP configurations. It can also compare them with a [LynxPrompt](https://github.com/GeiserX/LynxPrompt) server, which stores such files and their versions.
 
-- A broken file fails the job, for example a skill without a name or a tracking file that cannot be read.
-- A file that you edited, or a newer version on the server, is a notice with the command to run. The job stays green.
+- A broken file fails the job, for example a skill without a name, or a `.lynxprompt/items.json` that cannot be read.
+- A linked file that you edited, or a newer version on the server, is a notice with the command to run. A notice does not fail the job.
 
-The action only reads. To send a change, run `lynxp push` on your machine. It updates `.lynxprompt/items.json`, and you commit that file together with the change.
+The action only reads. To send a change to the server, run `npx lynxprompt@5 push` on your machine.
 
-Version 2 needs a server of version 5. If you use 1.x, read [UPGRADING.md](UPGRADING.md). `@v1` keeps its old code.
+Version 2 works without a server, or with a server of version 5. If you use 1.x, read [UPGRADING.md](UPGRADING.md). `@v1` keeps its old code.
 
 ## Check the files
 
@@ -42,6 +42,17 @@ This needs no account and sends no request.
 
 ## Compare them with a server
 
+The action compares only linked files. A link says which item on the server a file belongs to, and `.lynxprompt/items.json` holds the links. To link a file, run these commands in the repository on your machine:
+
+```bash
+npx lynxprompt@5 login
+npx lynxprompt@5 push AGENTS.md
+```
+
+For a server of your own, add `--server <address>` to `login`. Then commit `.lynxprompt/items.json`. When you push a later change, commit it again together with that change. The messages of the action call this program by its short name, `lynxp`.
+
+Now add the server to the step:
+
 ```yaml
       - uses: GeiserX/lynxprompt-action@<commit> # v2.0.0
         with:
@@ -49,7 +60,7 @@ This needs no account and sends no request.
           token: ${{ secrets.LYNXPROMPT_TOKEN }}
 ```
 
-Public items need no token. For private ones, make a token in the settings of your LynxPrompt account. Let it only read, and only the collection that this repository uses. A token expires, and then the job fails until you save a new one.
+Public items need no token. For private ones, make a token in the settings of your LynxPrompt account. Let it only read, and only the collection that this repository uses. Save it as the repository secret `LYNXPROMPT_TOKEN`. A token expires, and then the job fails until you save a new one.
 
 ## Inputs, outputs and exit codes
 
@@ -63,14 +74,14 @@ There are no outputs. The log, the annotations and the job summary show the resu
 | Exit code | Meaning |
 |---|---|
 | 0 | No file is broken. There can be notices |
-| 1 | A file is broken, there was nothing to check, or the server refused the comparison |
+| 1 | A file is broken, there was nothing to check, an input is wrong, or the comparison failed for a reason that is not an outage |
 
-When the server cannot be reached, you get a warning and the job stays green.
+An outage means that the server cannot be reached, is too busy, or has an error of its own. You get a warning, and that alone does not fail the job.
 
 ## Token and security
 
 - It sends the token only to the `server` in your workflow. It never takes a server from a file of the repository, from the environment or from a default.
-- It uses the token on `push`, `schedule`, `workflow_dispatch`, `merge_group`, and on `pull_request` from a branch of the same repository. On every other event, and for a fork, it compares only public items and says so.
+- It uses the token on `push`, `schedule`, `workflow_dispatch`, `merge_group`, and on `pull_request` from a branch of the same repository. On every other event, and for a fork, it compares only public items. If it got a token there, a warning says that the token is not used.
 - The address has to start with `https://`. Plain `http://` works only for the runner itself.
 - It installs nothing when it runs. The client is part of this repository, and CI compares it with the npm package [`lynxprompt`](https://www.npmjs.com/package/lynxprompt).
 

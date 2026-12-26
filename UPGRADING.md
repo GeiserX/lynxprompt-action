@@ -4,18 +4,23 @@
 
 Version 2 does one thing: it checks. It needs a LynxPrompt server of version 5, or no server at all. Workflows with `@v1` or a commit of 1.x keep the old code. A server of version 5 refuses the requests of that code and says what to do.
 
-1. On your machine, run `npx lynxprompt@5 pull` in the repository. It moves the links of version 4 to `.lynxprompt/items.json`. Commit that file, and delete `.lynxprompt/blueprints.yml`. If the repository has no links yet, run `npx lynxprompt@5 push <file>` for each file that you want to keep on the server.
+1. On your machine, run `npx lynxprompt@5 login`. For a server of your own, add `--server <address>`. Then link the files of the repository to their items on the server:
+   - If the repository has a `.lynxprompt/blueprints.yml`, run `npx lynxprompt@5 pull`. It moves the links of version 4 to `.lynxprompt/items.json`, and names each file that needs a decision from you. Delete `blueprints.yml` only when no file in it still waits for you.
+   - If `mode: sync` sent your files, they are on the server, but they have no link. Run `npx lynxprompt@5 push <file> --item <id>` for each one. The id is the last part of the address of the item's page. Without `--item`, the command can save the file a second time.
+   - For a file that is not on the server yet, run `npx lynxprompt@5 push <file>`.
+
+   Then commit `.lynxprompt/items.json`. Without a server, you can skip this step and the next one.
 2. Make a new token that can only read, and save it as the secret of the repository.
 3. Change the workflow as below, and set `permissions` to `contents: read`. The action no longer writes comments or commits.
 
 | 1.x | 2.0 |
 |---|---|
 | `mode: validate` | No input. The action always checks |
-| `mode: diff` | `server`, and `token` for private items. Differences are notices and not a comment |
+| `mode: diff` | `server`, and `token` for private items. Differences are notices and not a comment. Only linked files are compared |
 | `mode: sync` | Run `lynxp push` on your machine, and commit `.lynxprompt/items.json` with the change |
 | `mode: generate` | Run `lynxp pull` on your machine, and commit the result |
-| `api-url` | `server`. It has no default any more |
-| `files` | Gone. The action looks at every place that an agent reads |
+| `api-url` | `server`. It has no default any more, and it needs `https://`, also in a private network |
+| `files` | Gone. The action looks at the places that it knows, for example `AGENTS.md` in any folder whose name does not start with a dot. It no longer looks at `AIDER.md` |
 | `platforms` | Gone. To require a file, test for it in a step of your own |
 | `fail-on-drift` | Gone. A difference never fails the job |
 | `visibility`, `team-id`, `commit-changes`, `allow-commands`, `github-token` | Gone |
