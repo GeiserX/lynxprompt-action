@@ -3,7 +3,7 @@
 //   cd <checkout> && npx tsx <this file> <project> <port>
 // It needs a PostgreSQL in MIGRATE_TEST_DATABASE_URL. The read token goes to
 // <project>/../token, and every request to <project>/../requests.
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
