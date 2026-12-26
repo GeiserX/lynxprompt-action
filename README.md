@@ -5,46 +5,87 @@
 [![Release](https://img.shields.io/github/v/release/GeiserX/lynxprompt-action?style=flat-square)](https://github.com/GeiserX/lynxprompt-action/releases)
 [![CI](https://github.com/GeiserX/lynxprompt-action/actions/workflows/ci.yml/badge.svg)](https://github.com/GeiserX/lynxprompt-action/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/GeiserX/lynxprompt-action?style=flat-square)](LICENSE)
-[![codecov](https://codecov.io/gh/GeiserX/lynxprompt-action/graph/badge.svg)](https://codecov.io/gh/GeiserX/lynxprompt-action)
 
 # LynxPrompt Action
 
-A GitHub Action to sync, validate, generate, and diff AI IDE configuration files with [LynxPrompt](https://lynxprompt.com) -- a self-hostable platform for managing the configs of [many AI coding tools](https://github.com/GeiserX/LynxPrompt/blob/main/docs/features.md).
+This action checks the files that coding agents read in your repository: skills, instructions such as `AGENTS.md`, definitions of agents, and MCP configurations. It can also compare them with a [LynxPrompt](https://github.com/GeiserX/LynxPrompt) server, which stores such files and their versions.
 
-Supported config files include `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.github/copilot-instructions.md`, `.windsurfrules`, `AIDER.md`, and more.
+- A broken file fails the job, for example a skill without a name, or a `.lynxprompt/items.json` that cannot be read.
+- A linked file that you edited, or a newer version on the server, is a notice with the command to run. A notice does not fail the job.
 
-## Features
+The action only reads. To send a change to the server, run `npx lynxprompt@5 push` on your machine.
 
-- **sync**: upload local AI config files as blueprints to LynxPrompt, e.g. on push to main.
-- **validate**: check that AI config files are present and well-formed, and require chosen platforms, on pull requests.
-- **generate**: pull blueprints from LynxPrompt and write them to the repo, optionally committing them, on a schedule. It writes instruction files, and with `allow-commands` also commands, skills and agents.
-- **diff**: compare local configs with cloud blueprints and post a drift report on the PR, optionally failing the check.
-- Finds nested config files in monorepos and names each blueprint by its relative path.
-- Custom glob patterns through the `files` input.
-- Works with lynxprompt.com or a self-hosted instance through `api-url`.
+Version 2 works without a server, or with a server of version 5. If you use 1.x, read [UPGRADING.md](UPGRADING.md). `@v1` keeps its old code.
 
-## Quick start
-
-Create an API token in LynxPrompt (format: `lp_<64_hex_chars>`), save it as the repository secret `LYNXPROMPT_TOKEN`, and add:
+## Check the files
 
 ```yaml
-- uses: GeiserX/lynxprompt-action@v1
-  with:
-    mode: sync
-    token: ${{ secrets.LYNXPROMPT_TOKEN }}
+name: Agent files
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: GeiserX/lynxprompt-action@<commit> # v2.0.0
 ```
 
-The other modes (validate on pull requests, generate on a schedule, diff with a drift report) are in [Usage](docs/usage.md).
+Put the commit of the [release](https://github.com/GeiserX/lynxprompt-action/releases) in place of `<commit>`. A tag can move, and a commit cannot.
 
-## Documentation
+This needs no account and sends no request.
 
-- [Configuration](docs/configuration.md): inputs, default file patterns, outputs, supported platforms
-- [Usage](docs/usage.md): a full workflow per mode, monorepos, custom file patterns, permissions, self-hosted LynxPrompt
-- [Development](docs/development.md): building the bundle in `dist/index.js`
+## Compare them with a server
 
-## Related projects
+The action compares only linked files. A link says which item on the server a file belongs to, and `.lynxprompt/items.json` holds the links. To link a file, run these commands in the repository on your machine:
 
-[LynxPrompt](https://github.com/GeiserX/LynxPrompt), [lynxprompt-vscode](https://github.com/GeiserX/lynxprompt-vscode), [lynxprompt-mcp](https://github.com/GeiserX/lynxprompt-mcp), [homebrew-lynxprompt](https://github.com/GeiserX/homebrew-lynxprompt).
+```bash
+npx lynxprompt@5 login
+npx lynxprompt@5 push AGENTS.md
+```
+
+For a server of your own, add `--server <address>` to `login`. Then commit `.lynxprompt/items.json`. When you push a later change, commit it again together with that change. The messages of the action call this program by its short name, `lynxp`.
+
+Now add the server to the step:
+
+```yaml
+      - uses: GeiserX/lynxprompt-action@<commit> # v2.0.0
+        with:
+          server: https://lynxprompt.com
+          token: ${{ secrets.LYNXPROMPT_TOKEN }}
+```
+
+Public items need no token. For private ones, make a token in the settings of your LynxPrompt account. Let it only read, and only the collection that this repository uses. Save it as the repository secret `LYNXPROMPT_TOKEN`. A token expires, and then the job fails until you save a new one.
+
+## Inputs, outputs and exit codes
+
+| Input | Needed | Meaning |
+|---|---|---|
+| `server` | no | The server to compare with. Without it, the action checks only the files |
+| `token` | no | A read token of that server, for private items. It needs `server` |
+
+There are no outputs. The log, the annotations and the job summary show the result.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No file is broken. There can be notices |
+| 1 | A file is broken, there was nothing to check, an input is wrong, or the comparison failed for a reason that is not an outage |
+
+An outage means that the server cannot be reached, is too busy, or has an error of its own. You get a warning, and that alone does not fail the job.
+
+## Token and security
+
+- It sends the token only to the `server` in your workflow. It never takes a server from a file of the repository, from the environment or from a default.
+- It uses the token on `push`, `schedule`, `workflow_dispatch`, `merge_group`, and on `pull_request` from a branch of the same repository. On every other event, and for a fork, it compares only public items. If it got a token there, a warning says that the token is not used.
+- The address has to start with `https://`. Plain `http://` works only for the runner itself.
+- It installs nothing when it runs. The client is part of this repository, and CI compares it with the npm package [`lynxprompt`](https://www.npmjs.com/package/lynxprompt).
+
+The names of linked items do not appear in the log, but their paths and version numbers do. In a public repository, everyone can read that log.
 
 ## Useful tools & discounts
 
@@ -57,4 +98,4 @@ More from the same author:
 
 ## License
 
-[GPL-3.0-or-later](LICENSE)
+[GPL-3.0-or-later](LICENSE). The client in `node_modules/lynxprompt` is [AGPL-3.0-or-later](node_modules/lynxprompt/LICENSE).

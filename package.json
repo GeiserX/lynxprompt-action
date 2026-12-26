@@ -1,44 +1,17 @@
 {
   "name": "lynxprompt-action",
-  "version": "1.2.0",
-  "description": "GitHub Action to sync, validate, generate, and diff AI IDE configuration files with LynxPrompt",
-  "main": "dist/index.js",
-  "scripts": {
-    "build": "tsc && ncc build lib/main.js -o dist --source-map --license licenses.txt",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/GeiserX/lynxprompt-action.git"
-  },
-  "keywords": [
-    "github-action",
-    "lynxprompt",
-    "ai-config",
-    "cursor",
-    "claude",
-    "copilot",
-    "windsurf",
-    "aider"
-  ],
-  "author": "GeiserX",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Check the skills, instructions, agents and MCP files of a repository, and compare them with a LynxPrompt server",
   "license": "GPL-3.0-or-later",
+  "scripts": {
+    "test": "node --test test/action.test.js"
+  },
   "dependencies": {
-    "@actions/core": "^1.11.1",
-    "@actions/github": "^6.0.0",
-    "@actions/glob": "0.5.1"
+    "lynxprompt": "5.0.0"
   },
-  "devDependencies": {
-    "@types/node": "^20.19.43",
-    "@vercel/ncc": "^0.45.1",
-    "@vitest/coverage-v8": "^4.1.12",
-    "typescript": "^5.7.0",
-    "vitest": "^4.1.4"
-  },
-  "overrides": {
-    "undici": "^6.29.1"
+  "engines": {
+    "node": ">=24"
   }
 }

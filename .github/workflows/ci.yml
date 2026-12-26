@@ -13,47 +13,101 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Test
+        run: npm test
+
+      # npm checks the download against the integrity in package-lock.json, and
+      # git compares what it unpacked with what is committed.
+      - name: The committed client is the one on npm
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          changes=$(git status --porcelain -- node_modules)
+          if [ -n "$changes" ]; then
+            echo "::error::node_modules/lynxprompt is not the package that package-lock.json names. Run npm ci --ignore-scripts and commit node_modules."
+            echo "$changes"
+            exit 1
+          fi
+
+  # The action as a workflow uses it, against the real server
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: GeiserX/LynxPrompt
+          ref: 3f17a290fdbd2ad0c2b8eab72da9a0bb4d659e54 # version 5
+          path: .server
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: .server/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Type-check
-        run: npm run typecheck
-
-      - name: Test
-        run: npm run test -- --coverage
-
-      - name: Build
-        run: npm run build
-
-      - name: Check dist/ matches src
+      - name: Start the server
+        id: server
+        working-directory: .server
+        env:
+          DATABASE_URL: postgresql://mock:mock@localhost:5432/mock
+          MIGRATE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
         run: |
-          if ! git diff --exit-code --stat -- dist/; then
-            echo "::error::dist/ is out of date. Run npm run build and commit dist/."
-            exit 1
-          fi
-          untracked=$(git ls-files --others --exclude-standard -- dist/)
-          if [ -n "$untracked" ]; then
-            echo "::error::dist/ has files that are not committed: $untracked"
-            exit 1
-          fi
+          npm ci --no-audit --no-fund
+          npx prisma generate --config=prisma/prisma.config.ts
+          bash .github/scripts/start-postgres.sh
+          nohup npx tsx ../test/real-server.ts "$GITHUB_WORKSPACE" 4571 > ../../server.log 2>&1 &
+          for _ in $(seq 60); do [ -s ../../token ] && break; sleep 1; done
+          [ -s ../../token ] || { cat ../../server.log; exit 1; }
+          echo "::add-mask::$(cat ../../token)"
+          echo "token=$(cat ../../token)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload coverage
-        if: always()
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - name: Without a token, only public items are compared
+        uses: ./
         with:
-          files: coverage/lcov.info
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
+          server: http://127.0.0.1:4571
+      - run: |
+          cat ../requests
+          grep -q '^anonymous ' ../requests
+          if grep -q '^token ' ../requests; then exit 1; fi
+
+      - name: Edit both items, one here and one on the server
+        run: |
+          curl -fsS http://127.0.0.1:4571/edit
+          echo 'One more rule.' >> examples/private/AGENTS.md
+          : > ../requests
+      - name: Differences do not fail the job
+        uses: ./
+        with:
+          server: http://127.0.0.1:4571
+          token: ${{ steps.server.outputs.token }}
+      # A pull request of a fork is a case where the token is not used
+      - if: ${{ !github.event.pull_request.head.repo.fork }}
+        run: |
+          cat ../requests
+          grep -q '^token ' ../requests
+          if grep -q '^anonymous /api' ../requests; then exit 1; fi
+
+      - name: Break a file
+        run: mkdir -p .agents/skills/broken && echo 'no frontmatter' > .agents/skills/broken/SKILL.md
+      - name: A broken file fails the job
+        id: broken
+        continue-on-error: true
+        uses: ./
+      - env:
+          OUTCOME: ${{ steps.broken.outcome }}
+        run: '[ "$OUTCOME" = failure ]'

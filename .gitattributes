@@ -1,0 +1,2 @@
+# Compared byte by byte with the package on npm
+node_modules/** -text linguist-vendored
