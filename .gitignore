@@ -1,4 +1,4 @@
-# The one package that the action runs is committed, as npm unpacks it
+# Of its one package, the action needs only these files. They are committed unmodified
 node_modules/*
 !node_modules/lynxprompt/
 node_modules/lynxprompt/*

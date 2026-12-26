@@ -6,7 +6,7 @@ A GitHub Action that checks the files that coding agents read in a repository, a
 ## Files
 - `action.yml`: two inputs, `server` and `token`
 - `index.js`: the whole action, plain JavaScript without a build. It reads the inputs, decides whether the token may be used, and shows the result
-- `node_modules/lynxprompt/`: the client (`lynxprompt/client`), committed as npm unpacks it. All rules and requests are in there. Never edit it
+- `node_modules/lynxprompt/`: the client (`lynxprompt/client`). All rules and requests are in there. Never edit it. Git has only the files of the package that the action needs, unmodified. `.gitignore` lists them. CI does not see a file that is not in that list, so add it there when the client needs a new one
 - `test/action.test.js`: runs `index.js` as a process against a stand-in server
 - `test/real-server.ts`: starts the real server of version 5 for the job `server` of CI, which uses the action with `uses: ./`
 
@@ -14,20 +14,22 @@ A GitHub Action that checks the files that coding agents read in a repository, a
 ```bash
 npm test
 ```
+It needs Node 24 and no install. The job `server` of CI runs the action against the real server.
 
 ## Update the client
 ```bash
 npm install --save-exact --ignore-scripts lynxprompt@<version>
 git add package.json package-lock.json node_modules
 ```
-CI fails when the committed files are not the ones that `package-lock.json` names. A pull request of Dependabot changes the lockfile only, so run `npm ci --ignore-scripts` on its branch and commit `node_modules`.
+CI fails when the committed files are not the ones that `package-lock.json` names. A pull request of Dependabot changes `package.json` and the lockfile, but not `node_modules`. Run `npm ci --ignore-scripts` on its branch and commit `node_modules`.
 
 ## Rules
 - The token goes to the server that the workflow names and nowhere else. No default for `server`.
 - The token is used only on the events in `isTrusted`.
 - Every foreign text goes through `line` of the client, and then through `say` or `annotate`. Never write to the log or the summary in another way.
 - If the client lacks something, add it there and not here.
-- A broken file fails the job. A difference is a notice.
+- A broken file fails the job. A difference is a notice. An outage of the server is a warning.
+- The inputs, exit codes and messages are what users rely on. Change the README together with them.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:6cd5cc61 -->
 ## Beads Issue Tracker
