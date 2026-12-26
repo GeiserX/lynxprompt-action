@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: GeiserX/LynxPrompt
-          ref: 040cabafba25b50c824fbe0cc268178d5c08bef1 # version 5
+          ref: 3f17a290fdbd2ad0c2b8eab72da9a0bb4d659e54 # version 5
           path: .server
           persist-credentials: false
 
