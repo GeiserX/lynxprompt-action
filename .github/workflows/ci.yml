@@ -90,7 +90,7 @@ jobs:
           curl -fsS http://127.0.0.1:4571/edit
           echo 'One more rule.' >> examples/private/AGENTS.md
           : > ../requests
-      - name: Differences are notices
+      - name: Differences do not fail the job
         uses: ./
         with:
           server: http://127.0.0.1:4571
