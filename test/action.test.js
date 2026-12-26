@@ -21,7 +21,7 @@ after(() => fs.rmSync(base, { recursive: true, force: true }));
 const entry = (path, text) => ({ path, size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex"), executable: false });
 let items, seen, answer, url;
 const server = createServer((request, response) => {
-  seen.push({ path: request.url, authorization: request.headers.authorization });
+  seen.push({ path: request.url, authorization: request.headers.authorization, agent: request.headers["user-agent"] });
   const send = (body, status = 200) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   if (answer) return answer(send, response);
   const item = items.find((i) => request.url === `/api/v2/items/${i.id}`);
@@ -47,9 +47,9 @@ function project(files, links) {
   }
   return folder;
 }
-const event = (head, name = "pull_request") => {
+const event = (head, name = "pull_request", repository = { id: 1 }) => {
   const path = join(base, `event-${number++}.json`);
-  fs.writeFileSync(path, JSON.stringify({ repository: { id: 1 }, pull_request: { head: { repo: head } } }));
+  fs.writeFileSync(path, JSON.stringify({ repository, pull_request: { head: { repo: head } } }));
   return { GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: path };
 };
 function run(folder, inputs = {}, env = {}) {
@@ -71,7 +71,7 @@ test("good files pass, and without a server nothing is asked", async () => {
   const got = await run(project({ "AGENTS.md": "one\n", ".agents/skills/tidy/SKILL.md": SKILL }));
   assert.equal(got.code, 0, got.out);
   assert.deepEqual(got.commands, []);
-  assert.match(got.out, /2 places checked/);
+  assert.equal(got.summary, "<pre>\n.agents/skills/tidy (skill)\nAGENTS.md (instructions)\n2 places checked.\n</pre>\n");
   assert.deepEqual(seen, []);
 });
 
@@ -79,6 +79,7 @@ test("a broken file fails the job and is named", async () => {
   const got = await run(project({ ".agents/skills/tidy/SKILL.md": "no frontmatter\n" }));
   assert.equal(got.code, 1);
   assert.match(got.commands.join(), /^::error file=\.agents\/skills\/tidy\/SKILL\.md::.*frontmatter/);
+  assert.match(got.summary, /^error: \.agents\/skills\/tidy\/SKILL\.md: .*frontmatter/m);
 });
 
 test("a tracking file that cannot be read fails the job", async () => {
@@ -150,14 +151,27 @@ test("public items need no token, and a login of the machine is not used", async
 
 test("a server that does not answer is a warning, and one that refuses the token is an error", async () => {
   const folder = project({ "AGENTS.md": "one\n" }, [link("i1", "AGENTS.md")]);
-  answer = (send, response) => response.destroy();
-  let got = await run(folder, { server: url, token: TOKEN });
-  assert.equal(got.code, 0, got.out);
-  assert.match(got.out, /^::warning::Nothing was compared/m);
+  const outages = [
+    (send, response) => response.destroy(),
+    (send) => send({}, 503),
+    (send) => send({ error: "internal", message: "No." }, 500),
+    (send, response) => response.writeHead(429, { "retry-after": "200" }).end(),
+  ];
+  for (answer of outages) {
+    const got = await run(folder, { server: url, token: TOKEN });
+    assert.equal(got.code, 0, got.out);
+    assert.match(got.out, /^::warning::Nothing was compared/m);
+  }
   answer = (send) => send({ error: "invalid_credential", message: "No." }, 401);
-  got = await run(folder, { server: url, token: TOKEN });
+  const got = await run(folder, { server: url, token: TOKEN });
   assert.equal(got.code, 1);
   assert.match(got.out, /^::error::.*expired or was revoked/m);
+});
+
+test("an entry of version 4 is a notice", async () => {
+  const got = await run(project({ "AGENTS.md": "one\n", ".lynxprompt/blueprints.yml": "blueprints:\n  - id: sys_a\n    file: AGENTS.md\n" }), { server: url });
+  assert.equal(got.code, 0, got.out);
+  assert.match(got.out, /^::notice file=AGENTS\.md::.*version 4/m);
 });
 
 // ---- the token
@@ -176,13 +190,13 @@ test("the token goes to the server of the workflow only", async () => {
   assert.deepEqual(seen, []);
   got = await run(folder, { server: url, token: TOKEN }, { LYNXPROMPT_API_URL: "https://lynxprompt.example", LYNXPROMPT_TOKEN: "other" });
   assert.equal(got.code, 0, got.out);
-  assert.ok(seen.length && seen.every((s) => s.authorization === `Bearer ${TOKEN}`));
+  assert.ok(seen.length && seen.every((s) => s.authorization === `Bearer ${TOKEN}` && s.agent === "lynxprompt-action/2"));
 });
 
 test("the token is not sent when the files can come from a fork", async () => {
   items = [item("i1", 1, { private: true })];
   const folder = project({ "AGENTS.md": "one\n" }, [link("i1", "AGENTS.md")]);
-  const foreign = [event({ id: 2 }), event(null), event({}), event({ id: 1 }, "pull_request_target"), event({ id: 1 }, "issue_comment"), event({ id: 1 }, "workflow_run"), { GITHUB_EVENT_NAME: "" }];
+  const foreign = [event({ id: 2 }), event(null), event({}), event({}, "pull_request", {}), event({ id: 1 }, "pull_request_target"), event({ id: 1 }, "issue_comment"), event({ id: 1 }, "workflow_run"), { GITHUB_EVENT_NAME: "" }];
   for (const env of foreign) {
     seen = [];
     const got = await run(folder, { server: url, token: TOKEN }, env);
@@ -190,12 +204,20 @@ test("the token is not sent when the files can come from a fork", async () => {
     assert.match(got.out, /^::warning::The token is not used/m);
     assert.ok(seen.length && seen.every((s) => s.authorization === undefined), JSON.stringify(env));
   }
-  for (const env of [event({ id: 1 }), { GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "schedule" }]) {
+  for (const env of [event({ id: 1 }), { GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "schedule" }, { GITHUB_EVENT_NAME: "workflow_dispatch" }]) {
     seen = [];
     const got = await run(folder, { server: url, token: TOKEN }, env);
     assert.doesNotMatch(got.out, /::warning/);
     assert.ok(seen.length && seen.every((s) => s.authorization === `Bearer ${TOKEN}`), JSON.stringify(env));
   }
+});
+
+test("an event that cannot be read fails the job, and nothing is sent", async () => {
+  const folder = project({ "AGENTS.md": "one\n" }, [link("i1", "AGENTS.md")]);
+  const got = await run(folder, { server: url, token: TOKEN }, { GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: join(base, "none") });
+  assert.equal(got.code, 1);
+  assert.match(got.out, /^::error::The action failed in a way/m);
+  assert.deepEqual(seen, []);
 });
 
 test("the token is masked first and never shown", async () => {
@@ -250,4 +272,10 @@ test("the message of an annotation is readable", async () => {
   const got = await run(project({ "AGENTS.md": "one\n" }), { token: TOKEN });
   assert.ok(got.commands.includes("::error::The input server is empty. Write the address of the server that the token belongs to."), got.out);
   assert.doesNotMatch((await run(project({ ".agents/skills/tidy/SKILL.md": "x" }))).out, /%3A|%2C/);
+});
+
+test("the summary stays below the limit of GitHub", async () => {
+  const files = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`${String(i).padEnd(240, "x")}/AGENTS.md`, "one\n"]));
+  const { summary } = await run(project(files));
+  assert.equal(summary.length, 100_000 + "<pre>\n\n</pre>\n".length);
 });
