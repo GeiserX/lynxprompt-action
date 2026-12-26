@@ -14,9 +14,9 @@ const summary = [];
 /** `text` is a `Line`: every foreign part of it went through the client's `line`. */
 function say(text) {
   summary.push(text);
-  text.split("\n").forEach((part) => process.stdout.write(`${forCi(part)}\n`));
+  process.stdout.write(`${forCi(text)}\n`);
 }
-const escaped = (text, characters = /[%\r\n]/g) => text.replace(characters, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()}`);
+const escaped = (text, characters = /[%\r\n]/g) => text.replace(characters, encodeURIComponent);
 function annotate(level, text, file) {
   summary.push(`${level}: ${file ? line`${file}: ` : ""}${text}`);
   process.stdout.write(`::${level}${file ? ` file=${escaped(line`${file}`, /[%\r\n:,]/g)}` : ""}::${escaped(forCi(text))}\n`);
@@ -60,7 +60,7 @@ function readContext() {
 // ---- the check
 
 const fileOf = (kind, target) => (kind === "skill" ? `${target}/SKILL.md` : target);
-/** The client has no field for this yet: it lists an edited file among the broken ones. */
+/** The committed client lists an edited file among the broken ones. The client of 5.0.0 has the field `changes` for it: read that when you update the client. */
 const isEdit = (problem) => problem.startsWith("Differs from the linked version: ");
 
 /** True when no file is broken. */
