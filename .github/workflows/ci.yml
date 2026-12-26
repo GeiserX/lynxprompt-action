@@ -80,9 +80,10 @@ jobs:
         uses: ./
         with:
           server: http://127.0.0.1:4571
+      # An answer that is no success gives only a warning, so the log of the server decides
       - run: |
           cat ../requests
-          grep -q '^anonymous ' ../requests
+          grep -q '^anonymous 200 /api' ../requests
           if grep -q '^token ' ../requests; then exit 1; fi
 
       - name: Edit both items, one here and one on the server
@@ -99,8 +100,8 @@ jobs:
       - if: ${{ !github.event.pull_request.head.repo.fork }}
         run: |
           cat ../requests
-          grep -q '^token ' ../requests
-          if grep -q '^anonymous /api' ../requests; then exit 1; fi
+          grep -q '^token 200 /api' ../requests
+          if grep -qv '^token 200 ' ../requests; then exit 1; fi
 
       - name: Break a file
         run: mkdir -p .agents/skills/broken && echo 'no frontmatter' > .agents/skills/broken/SKILL.md

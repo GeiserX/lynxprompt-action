@@ -60,7 +60,7 @@ Now add the server to the step:
           token: ${{ secrets.LYNXPROMPT_TOKEN }}
 ```
 
-Public items need no token. For private ones, make a token in the settings of your LynxPrompt account. Let it only read, and only the collection that this repository uses. Save it as the repository secret `LYNXPROMPT_TOKEN`. A token expires, and then the job fails until you save a new one.
+Public items need no token. For private ones, make a token in the settings of your LynxPrompt account. Let it only read, and only the collection that this repository uses. Save it as the repository secret `LYNXPROMPT_TOKEN`. A token expires. Then each run that uses it fails until you save a new one.
 
 ## Inputs, outputs and exit codes
 

@@ -2,7 +2,8 @@
 // one public and one private item, and links both in a project.
 //   cd <checkout> && npx tsx <this file> <project> <port>
 // It needs a PostgreSQL in MIGRATE_TEST_DATABASE_URL. The read token goes to
-// <project>/../token, and every request to <project>/../requests.
+// <project>/../token, and every request with its
+// status to <project>/../requests.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
@@ -36,7 +37,6 @@ writeFileSync(join(folder, ".lynxprompt/items.json"), JSON.stringify({ format: 2
 writeFileSync(join(folder, "../requests"), "");
 
 createServer(async (request, response) => {
-  appendFileSync(join(folder, "../requests"), `${request.headers.authorization ? "token" : "anonymous"} ${request.url}\n`);
   // The stand-in for an edit on the web page: a new version of the public item
   if (request.url === "/edit") {
     await publicNow(rt, open, "private");
@@ -46,5 +46,6 @@ createServer(async (request, response) => {
     return void response.writeHead(saved.status).end();
   }
   const got: Response = await handle(new Request(`${url}${request.url}`, { method: request.method, headers: { ...(request.headers as Record<string, string>), "x-forwarded-for": "192.0.2.1" } }));
+  appendFileSync(join(folder, "../requests"), `${request.headers.authorization ? "token" : "anonymous"} ${got.status} ${request.url}\n`);
   response.writeHead(got.status, Object.fromEntries(got.headers)).end(Buffer.from(await got.arrayBuffer()));
 }).listen(port, "127.0.0.1", async () => writeFileSync(join(folder, "../token"), (await token(rt, me.id, "read")).bearer));
