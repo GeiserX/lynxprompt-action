@@ -51,4 +51,12 @@ Version 2 does one thing: it checks. It needs a LynxPrompt server of version 5, 
     LYNXPROMPT_TOKEN: ${{ secrets.LYNXPROMPT_TOKEN }}
 ```
 
-GitHub gives no secrets to pull requests of forks. For them, private items count as a difference.
+With the event `pull_request`, GitHub gives no secrets to pull requests of forks. For them, private items count as a difference.
+
+**Never run this step on files of a fork when the job has the token.** With `pull_request_target` or `workflow_run`, a job has the secrets also for a fork. If it checks out the files of the fork, an `.npmrc` in them can make `npx` run other code, and that code gets the token. The action itself does not use the token for these events, but this step has no such check.
+
+The step sees only files that have a link. When a change adds a file without a link, the step passes. If a file must have a link, test for that too:
+
+```yaml
+- run: jq -e 'any(.items[].targets[]; . == "AGENTS.md")' .lynxprompt/items.json
+```
