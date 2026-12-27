@@ -24,6 +24,7 @@ const server = createServer((request, response) => {
   seen.push({ path: request.url, authorization: request.headers.authorization, agent: request.headers["user-agent"] });
   const send = (body, status = 200) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   if (answer) return answer(send, response);
+  if (request.url === "/api/v2/me") return send({ actor: "token", account: { id: "u1", name: "Robin" }, token: { role: "read", collectionId: null, expiresAt: TIME } });
   const item = items.find((i) => request.url === `/api/v2/items/${i.id}`);
   if (!item || (item.private && !request.headers.authorization)) return send({ error: "not_found", message: "Not found." }, 404);
   send(item);
@@ -165,7 +166,8 @@ test("a server that does not answer is a warning, and one that refuses the token
   answer = (send) => send({ error: "invalid_credential", message: "No." }, 401);
   const got = await run(folder, { server: url, token: TOKEN });
   assert.equal(got.code, 1);
-  assert.match(got.out, /^::error::.*expired or was revoked/m);
+  assert.match(got.out, /^::error::The server does not accept the token\. .*has expired, or was revoked/m);
+  assert.doesNotMatch(got.out, /LYNXPROMPT_TOKEN/);
 });
 
 test("an entry of version 4 is a notice", async () => {

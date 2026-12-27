@@ -2,7 +2,7 @@
 
 Older versions are on the [releases page](https://github.com/GeiserX/lynxprompt-action/releases).
 
-## 2.0.0
+## 2.0.0 - 2026-12-27
 
 The steps are in [UPGRADING.md](UPGRADING.md#upgrade-from-1x).
 

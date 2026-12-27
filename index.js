@@ -60,20 +60,19 @@ function readContext() {
 // ---- the check
 
 const fileOf = (kind, target) => (kind === "skill" ? `${target}/SKILL.md` : target);
-/** The committed client lists an edited file among the broken ones. The client of 5.0.0 has the field `changes` for it: read that when you update the client. */
-const isEdit = (problem) => problem.startsWith("Differs from the linked version: ");
 
-/** True when no file is broken. */
+/** True when no file is broken. An edited one is not. */
 function checkFiles() {
   const places = check({ cwd: process.cwd() });
   if (!places.length) throw new Problem("nothing", line`There are no files of agents here. Does the job check out the repository before this step?`);
-  for (const { target, kind, problems, notes } of places) {
+  for (const { target, kind, problems, changes, notes } of places) {
     say(line`${target} (${kind})`);
     notes.forEach(say);
-    problems.forEach((problem) => annotate(isEdit(problem) ? "notice" : "error", problem, fileOf(kind, target)));
+    problems.forEach((problem) => annotate("error", problem, fileOf(kind, target)));
+    if (changes) annotate("notice", changes.note, fileOf(kind, target));
   }
   say(line`${count(places.length, "place")} checked.`);
-  return places.every(({ problems }) => problems.every(isEdit));
+  return places.every(({ problems }) => !problems.length);
 }
 
 const OTHER = {
@@ -88,6 +87,8 @@ async function compare(context) {
   try {
     found = await status(context, { cwd: process.cwd() });
   } catch (error) {
+    // The client names the variable in which it got the token. Here a person gives it as an input
+    if (error instanceof Problem && error.code === "invalid_credential") throw new Problem(error.code, line`The server does not accept the token. It is mistyped, has expired, or was revoked. Make a new one in the settings of your account there, and save it as the secret that the input token uses.`);
     if (!(error instanceof Problem) || !OUTAGE.includes(error.code)) throw error;
     return annotate("warning", line`Nothing was compared. ${error.line}`);
   }
